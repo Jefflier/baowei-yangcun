@@ -4,7 +4,7 @@
 import java.util.Properties
 
 plugins {
-    id("com.android.application") version "8.11.0"
+    id("com.android.application") version "9.5.3"
 }
 
 fun props(name: String) = Properties().apply {
@@ -31,7 +31,7 @@ android {
         versionName = ver.getProperty("versionName")
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = true; resValues = true }
 
     flavorDimensions += "store"
     productFlavors {
@@ -62,6 +62,9 @@ android {
     buildTypes {
         // 调试版固定用测试 ID：开发时点自己的真广告会被 AdMob 判作弊
         getByName("debug") {
+            // 调试版单独一个包名、名字带「广告测试版」：能和正式版 / 侧载版同时装在手机上，不用卸载（存档不丢）
+            applicationIdSuffix = ".debug"
+            resValue("string", "app_name", "保卫羊村·广告测试版")
             manifestPlaceholders["admobAppId"] = testAppId
             buildConfigField("String", "ADMOB_REWARDED_ID", "\"$testRewardedId\"")
         }
@@ -79,8 +82,8 @@ android {
 }
 
 dependencies {
-    "playImplementation"("com.google.android.gms:play-services-ads:24.4.0")
-    "playImplementation"("com.google.android.ump:user-messaging-platform:3.1.0")   // 欧盟 / 英国等地区的广告同意表单
+    "playImplementation"("com.google.android.gms:play-services-ads:25.5.0")
+    "playImplementation"("com.google.android.ump:user-messaging-platform:4.0.0")   // 欧盟 / 英国等地区的广告同意表单
 }
 
 /** 游戏本体放进 assets/www/：和 tools/build_apk.py 打进侧载 APK 的是同一批文件，index.html 末尾插入 app.js */

@@ -59,12 +59,21 @@ keyPassword=你设的密钥密码
 
 ### 3. 打包
 
-- Android Studio：打开 `android/` 目录 → 左下 Build Variants 选 `playRelease` → Build → Generate Signed App Bundle。
-- 命令行：`cd android && ./gradlew bundlePlayRelease`（Windows 用 `gradlew.bat`），产物在 `android/build/outputs/bundle/playRelease/`。
-- 先在手机上试：选 `playDebug` 直接运行，📺 里能看到测试广告、能领到奖励就说明接通了。
+工程用 Android Gradle 插件 9.5.3 + Gradle 9.9.4（wrapper 会自己下），AdMob SDK 25.5.0、同意表单 UMP 4.0.0，编译 / 目标 API 37，已经实际编译通过。
+
+- Android Studio：打开 `android/` 目录 → 左下 Build Variants 选 `playRelease` → Build → Generate Signed App Bundle（上架用 AAB）或 Generate Signed APK（直接发给玩家用 APK）。
+- 命令行：`cd android && ./gradlew bundlePlayRelease assemblePlayRelease`（Windows 用 `gradlew.bat`），
+  产物在 `android/build/outputs/bundle/playRelease/`（AAB）和 `android/build/outputs/apk/play/release/`（APK）。
+- 先在手机上试：`./gradlew assemblePlayDebug` 出的是「保卫羊村·广告测试版」，包名多了 `.debug`，能和正式版、侧载版同时装，
+  📺 里出现带「Test Ad」字样的广告、看完能领到奖励，就说明接通了（测试版的存档和正式版是分开的）。
 - 每次发新版把 `android/version.properties` 的 `versionCode` 加 1。
 
-Android Studio 提示升级 Android Gradle 插件 / Gradle 可以直接点升级。
+**直接发 APK 要注意：**
+- APK 一定用你自己的私钥签（上面的 `keystore.properties`），别用仓库里公开的 `sideload.keystore`——那把钥匙谁都能用，
+  别人可以改掉广告 ID、签一个能直接覆盖安装你这个 App 的包，把收益抢走。
+- 同一个包名，自己发的 APK 和 Google Play 上的版本签名不同（Play 用 Google 保管的应用签名密钥重签），
+  玩家不能从一个直接升级到另一个，要先导出存档码、卸载、再装。
+- AdMob 对没有关联应用商店的 App 会限制广告填充：只发 APK 的话，收益可能很少甚至没有，最好同时上架。
 
 ## Google Play Console 要填的
 
