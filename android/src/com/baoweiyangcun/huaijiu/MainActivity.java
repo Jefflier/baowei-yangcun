@@ -106,7 +106,7 @@ public class MainActivity extends Activity {
         });
         createWebView();
         hideSystemBars();
-        ads.start();
+        ads.start(root);                          // Google Play 版：先盖上开屏广告的等待层（侧载版什么也不做）
 
         if (Build.VERSION.SDK_INT >= 33) {
             OnBackInvokedCallback cb = new OnBackInvokedCallback() {
@@ -222,6 +222,18 @@ public class MainActivity extends Activity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) hideSystemBars();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (ads != null) ads.onForeground();
+    }
+
+    @Override
+    protected void onStop() {
+        if (ads != null) ads.onBackground();
+        super.onStop();
     }
 
     @Override

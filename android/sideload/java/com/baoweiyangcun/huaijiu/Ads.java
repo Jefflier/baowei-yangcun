@@ -1,6 +1,7 @@
 package com.baoweiyangcun.huaijiu;
 
 import android.app.Activity;
+import android.widget.FrameLayout;
 
 /**
  * 侧载版（tools/build_apk.py 打的 APK）：没有广告，什么也不做。
@@ -12,7 +13,13 @@ final class Ads {
     Ads(Activity activity, AdSink sink) {
     }
 
-    void start() {
+    void start(FrameLayout root) {
+    }
+
+    void onForeground() {
+    }
+
+    void onBackground() {
     }
 
     void destroy() {

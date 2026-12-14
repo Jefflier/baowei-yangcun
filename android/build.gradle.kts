@@ -16,8 +16,10 @@ val upload = props("keystore.properties")   // 你自己的上传密钥，不要
 // 谷歌官方的测试 ID：只出测试广告、没有收益
 val testAppId = "ca-app-pub-3940256099942544~3347511713"
 val testRewardedId = "ca-app-pub-3940256099942544/5224354917"
+val testAppOpenId = "ca-app-pub-3940256099942544/9257395921"
 val admobAppId = providers.gradleProperty("admobAppId").get()
 val admobRewardedId = providers.gradleProperty("admobRewardedId").get()
+val admobAppOpenId = providers.gradleProperty("admobAppOpenId").get()
 
 android {
     namespace = "com.baoweiyangcun.huaijiu"
@@ -67,10 +69,12 @@ android {
             resValue("string", "app_name", "保卫羊村·广告测试版")
             manifestPlaceholders["admobAppId"] = testAppId
             buildConfigField("String", "ADMOB_REWARDED_ID", "\"$testRewardedId\"")
+            buildConfigField("String", "ADMOB_APPOPEN_ID", "\"$testAppOpenId\"")
         }
         getByName("release") {
             manifestPlaceholders["admobAppId"] = admobAppId
             buildConfigField("String", "ADMOB_REWARDED_ID", "\"$admobRewardedId\"")
+            buildConfigField("String", "ADMOB_APPOPEN_ID", "\"$admobAppOpenId\"")
             if (upload.isNotEmpty()) signingConfig = signingConfigs.getByName("upload")
         }
     }
@@ -136,12 +140,12 @@ androidComponents {
 }
 
 // 正式版还在用测试 ID 就报错：上架后只会放测试广告、一分钱没有。真想用测试 ID 打正式版（比如自己试装）：加 -PallowTestAds=true
-val usingTestIds = admobAppId == testAppId || admobRewardedId == testRewardedId
+val usingTestIds = admobAppId == testAppId || admobRewardedId == testRewardedId || admobAppOpenId == testAppOpenId
 val allowTestAds = providers.gradleProperty("allowTestAds").isPresent
 tasks.matching { it.name == "prePlayReleaseBuild" }.configureEach {
     doFirst {
         if (usingTestIds && !allowTestAds) {
-            throw GradleException("android/gradle.properties 里的 admobAppId / admobRewardedId 还是谷歌的测试 ID，" +
+            throw GradleException("android/gradle.properties 里的 admobAppId / admobRewardedId / admobAppOpenId 还有谷歌的测试 ID，" +
                 "换成你自己 AdMob 后台的 ID 再打正式版（只是自己试装可以加 -PallowTestAds=true）")
         }
     }
