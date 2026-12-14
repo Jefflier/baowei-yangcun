@@ -30,7 +30,7 @@
         right.append(h('div', { class: 'card' },
           h('div', { class: 'row' }, UI.wolfImg(sel, 80), h('div', { class: 'grow' }, h('b', { style: { fontSize: '20px' }, text: def.n }), c.fly ? h('span', { class: 'tag b', style: { marginLeft: '6px' }, text: '飞行' }) : null, h('div', { class: 'small muted', text: c.desc }),
             h('div', { class: 'bar exp', style: { marginTop: '4px' } }, h('i', { style: { width: (rec.lv >= G.WOLF_MAX ? 100 : rec.exp / need * 100) + '%' } }), h('span', { text: 'Lv.' + rec.lv + (rec.lv >= G.WOLF_MAX ? ' MAX' : '  ' + rec.exp + '/' + need) }))),
-            h('button', { class: 'btn ' + (inTeam ? 'red' : 'green'), text: inTeam ? '下场' : '上场', onclick: () => { click(); const t = s.wolves.team; if (inTeam) { if (t.length <= 1) { UI.toast('至少保留一只狼', 'err'); return; } t.splice(t.indexOf(sel), 1); } else { if (t.length >= 3) { UI.toast('最多 3 只狼上场', 'err'); return; } t.push(sel); } G.persist(true); draw(); } })),
+            h('button', { class: 'btn ' + (inTeam ? 'red' : 'green'), text: inTeam ? '下场' : '上场', onclick: () => { click(); const t = s.wolves.team; if (inTeam) { if (t.length <= 1) { UI.toast('至少保留一只狼', 'err'); return; } t.splice(t.indexOf(sel), 1); } else { if (t.length >= G.TEAM_MAX) { UI.toast('最多 ' + G.TEAM_MAX + ' 只狼上场', 'err'); return; } t.push(sel); } G.persist(true); draw(); } })),
           h('div', { class: 'row', style: { marginTop: '8px', gap: '20px' } }, h('div', { class: 'stat grow' }, h('span', { text: '生命' }), h('b', { text: SV.fmt(st.hp) })), h('div', { class: 'stat grow' }, h('span', { text: '战斗力' }), h('b', { text: SV.fmt(st.power) })), h('div', { class: 'stat grow' }, h('span', { text: '移速' }), h('b', { text: st.def.speed.toFixed(2) }))),
           h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn sm orange', text: '🥩 训练 🪙' + SV.fmt(400 + rec.lv * 120) + ' (+经验)', onclick: () => { const cost = 400 + rec.lv * 120; if (s.silver < cost) { UI.toast('银币不足', 'err'); return; } s.silver -= cost; const up = G.addWolfExp(sel, 30 + rec.lv * 6); Audio.play(up ? 'level' : 'click'); G.persist(true); UI.refreshRes(); draw(); } }))));
         // 技能槽
@@ -63,18 +63,22 @@
 
   /* ================= 竞技场大厅 ================= */
   Arena.open = function () {
-    const s = G.save; const maxFights = 5;
+    const s = G.save; const maxFights = G.ARENA_FIGHTS;
     let m;
     const draw = () => {
       const opps = SV.ArenaLogic.opponents();
       const team = s.wolves.team;
       const my = G.teamPower();
-      const teamRow = h('div', { class: 'row card', style: { marginBottom: '10px', gap: '10px' } },
+      const teamRow = h('div', { class: 'row card', style: { marginBottom: '10px', gap: '10px', flexWrap: 'wrap' } },
         h('div', { class: 'bold', text: '我的狼队' }),
         ...team.map(id => h('div', { class: 'row', style: { gap: '4px' } }, UI.wolfImg(id, 44), h('div', { class: 'small' }, h('b', { text: SV.wolfDef(id).n }), h('div', { class: 'muted', text: 'Lv.' + G.wolfOwned(id).lv })))),
         h('div', { class: 'grow' }), h('div', { class: 'small' }, '战斗力 ', h('b', { style: { color: '#b06a12', fontSize: '18px' }, text: SV.fmt(my) })),
         h('button', { class: 'btn sm blue', text: '⛺ 训练营', onclick: () => { click(); P.camp(); } }));
-      const stat = h('div', { class: 'row', style: { marginBottom: '8px', gap: '20px' } }, h('span', { class: 'chip', text: '🏅 积分 ' + s.arena.score }), h('span', { class: 'chip', text: '胜 ' + s.arena.wins + ' / 负 ' + s.arena.losses }), h('span', { class: 'chip', text: '🔥 连胜 ' + s.arena.streak }), h('span', { class: 'chip', text: '今日挑战 ' + s.arena.fights + '/' + maxFights }), h('button', { class: 'btn xs gray', text: '🔄 刷新对手 🪙' + SV.fmt(1000 + s.level * 100), onclick: () => { const c = 1000 + s.level * 100; if (s.silver < c) { UI.toast('银币不足', 'err'); return; } s.silver -= c; SV.ArenaLogic.gen(); UI.refreshRes(); draw(); } }));
+      const stat = h('div', { class: 'row', style: { marginBottom: '8px', gap: '20px' } }, h('span', { class: 'chip', text: '🏅 积分 ' + s.arena.score }), h('span', { class: 'chip', text: '胜 ' + s.arena.wins + ' / 负 ' + s.arena.losses }), h('span', { class: 'chip', text: '🔥 连胜 ' + s.arena.streak }), h('span', { class: 'chip', text: '今日挑战 ' + s.arena.fights + '/' + maxFights }), (function () {
+        // 刷新对手：平时花银币；四个都打败了还有次数，就免费换一批
+        const free = opps.every(o => o.done) && s.arena.fights < maxFights, c = free ? 0 : 1000 + s.level * 100;
+        return h('button', { class: 'btn xs ' + (free ? 'orange' : 'gray'), text: free ? '🔄 免费换一批对手' : '🔄 刷新对手 🪙' + SV.fmt(c), onclick: () => { if (s.silver < c) { UI.toast('银币不足', 'err'); return; } click(); s.silver -= c; SV.ArenaLogic.gen(); UI.refreshRes(); draw(); } });
+      })());
       const grid = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(4,1fr)', gap: '10px' } });
       opps.forEach(o => {
         const out = SV.ArenaLogic.reward(o, true);
@@ -156,6 +160,8 @@
       // 结算
       s.arena.fights++;
       if (win) { s.arena.wins++; s.arena.streak++; s.arena.score += 25 + Math.min(20, s.arena.streak * 2); opp.done = true; s.stats.arenaWins++; }
+      // 每 3 连胜：忍者红太狼碎片
+      if (win && s.arena.streak % 3 === 0 && !G.wolfOwned('daomu4')) { G.giveLoot({ type: 'wolfShard', id: 'daomu4', n: 2 }); UI.toast('🔥 ' + s.arena.streak + ' 连胜！忍者红太狼碎片 ×2', 'good'); }
       else { s.arena.losses++; s.arena.streak = 0; s.arena.score = Math.max(0, s.arena.score - 10); }
       G.addSilver(out.silver); const up = G.addExp(out.exp); G.addPoints(out.points);
       let wolfUp = 0; team.forEach(id => wolfUp += G.addWolfExp(id, out.wolfExp));

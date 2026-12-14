@@ -94,6 +94,9 @@
   add('mine', '矿工', '完成挖矿 {n} 次', s => s.stats.mineRuns, [1, 10, 40, 150], i => [{ type: 'silver', n: [1500, 6000, 25000, 100000][i] }]);
   add('whack', '敲狼达人', '敲打间谍狼 {n} 次', s => s.stats.whacks, [30, 300, 2000, 10000], i => [{ type: 'silver', n: [1500, 8000, 40000, 200000][i] }, { type: 'points', n: [1, 2, 4, 8][i] }]);
   add('rich', '大富翁', '累计赚取银币 {n}', s => s.stats.silverEarned, [50000, 1000000, 30000000, 1000000000], i => [{ type: 'points', n: [2, 5, 10, 20][i] }, { type: 'item', id: 'straw', lv: Math.min(3, i + 1), n: 1 }]);
+  // 全图制霸：通关全部地图（冒牌丘比特狼卡）。单独一档，名字不带「初级」
+  A.push({ id: 'allclear_0', group: 'allclear', name: '全图制霸', desc: '通关全部 ' + SV.D.maps.length + ' 张地图', get: s => Object.keys(s.maps).filter(k => s.maps[k].clears > 0).length, goal: SV.D.maps.length,
+    rw: [{ type: 'wolfShard', id: 'daomu7', n: 10 }, { type: 'points', n: 20 }] });
   G.ACH = A;
   G._checkAch = function () {
     const s = G.save;
@@ -209,7 +212,12 @@
     { id: 'silver', name: '银币袋', desc: '20,000 银币', price: { points: 10 }, give: () => [{ type: 'silver', n: 20000 }] },
     { id: 'card_daomu3', name: '狼卡：盗墓老三', desc: '战斗力极高的狼卡（竞技场）', price: { points: 145 }, once: true, give: () => [{ type: 'wolfShard', id: 'daomu3', n: 10 }] },
     { id: 'card_fzswr', name: '狼卡：飞贼沙维尔', desc: '会飞的偷家好手', price: { points: 210 }, once: true, give: () => [{ type: 'wolfShard', id: 'fzswr', n: 10 }] },
-    { id: 'card_yangpi', name: '狼卡：羊皮狼', desc: '披着羊皮的狼，肉盾', price: { points: 90 }, once: true, give: () => [{ type: 'wolfShard', id: 'yangpil_A', n: 10 }] }
+    { id: 'card_yangpi', name: '狼卡：羊皮狼', desc: '披着羊皮的狼，肉盾', price: { points: 90 }, once: true, give: () => [{ type: 'wolfShard', id: 'yangpil_A', n: 10 }] },
+    { id: 'card_amstl', name: '狼卡：阿姆斯特狼', desc: '会闪烁、能重生的飞行狼（限购一个）', price: { points: 180 }, once: true, give: () => [{ type: 'wolfShard', id: 'amstl_B', n: 10 }] },
+    { id: 'wshard', name: '狼卡碎片包', desc: '随机一种还没拥有的狼卡碎片 ×3（全有了换 2 万银币）', price: { points: 20 }, give: () => { const id = G.randomMissingCard(); return id ? [{ type: 'wolfShard', id, n: 3 }] : [{ type: 'silver', n: 20000 }]; } },
+    { id: 'wolffood', name: '狼粮', desc: '上场的狼每只 +300 狼卡经验', price: { silver: 6000 }, give: () => [{ type: 'wolfExp', n: 300 }] },
+    { id: 'gem5', name: '强化宝石', desc: '随机颜色的强化宝石 ×1（最高品质）', price: { points: 90 }, give: () => [{ type: 'gem', c: SV.rand.int(0, 5), t: 5, n: 1 }] },
+    { id: 'bag', name: '大宝袋', desc: '打开得到一颗黑色强化宝石', price: { points: 110 }, give: () => [{ type: 'bag', n: 1 }] }
   ];
   G.canBuy = function (it) {
     const s = G.save;

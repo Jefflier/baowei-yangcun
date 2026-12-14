@@ -23,12 +23,8 @@
   function has(lib, name) { return !!(O && O.libs[lib] && O.libs[lib][name]); }
 
   /* 塔：原版的塔符号是 6 帧，第 0 帧是「建造中」的占位，导出时已经只取了 1~5，
-     所以导出数据里的下标 0~4 就是五档外观。分档点与 art_chars.js 的 tier 保持一致。 */
-  function tierFrame(b) {
-    var T = SV.D.towers[b.type];
-    var lf = b.lv / T.max;
-    return lf >= 1 ? 4 : lf >= 0.8 ? 3 : lf >= 0.55 ? 2 : lf >= 0.3 ? 1 : 0;
-  }
+     所以导出数据里的下标 0~4 就是五档外观。分档点和程序化美术共用 Art.towerTier（js/art_chars.js） */
+  function tierFrame(b) { return A.towerTier(b); }
 
   var origTower = A.drawTower;
   A.drawTower = function (ctx, b, cs, cx, cy, t, opts) {
@@ -44,12 +40,31 @@
     });
     // 宝石：原作是把镶嵌的宝石画在塔身的插槽里（镶嵌塔用原画宝石改色，其余塔画程序化宝石）
     drawSocketGem(ctx, b, cs, cx, cy, frame, key, t);
-    // 等级牌：原作只在「看对手防线」时才显示等级气泡，普通战斗里塔上是干净的，
-    // 所以默认只在选中/悬停时显示；想常显设 window.SVA_ORIGINAL_ART = {levelBadge: 'always'}
-    if (!opts.mini && cfg.levelBadge !== false &&
-        (cfg.levelBadge === 'always' || opts.sel)) levelBadge(ctx, b, cs, cx, cy, frame);
+    // 等级：选中 / 悬停时挂原作的白色气泡；平时在塔脚放一块小等级牌，颜色跟外观档位走，升级一眼就看得出来。
+    // 不想要设 window.SVA_ORIGINAL_ART = {levelBadge: false}；想一直挂气泡设 'always'
+    if (!opts.mini && cfg.levelBadge !== false) {
+      if (cfg.levelBadge === 'always' || opts.sel) levelBadge(ctx, b, cs, cx, cy, frame);
+      else levelPlate(ctx, b, cs, cx, cy);
+    }
+    // 刚升级：一圈金光
+    if (b.flash > 0) {
+      var k = Math.min(1, b.flash / 0.5);
+      var g = ctx.createRadialGradient(cx, cy - cs * 0.35, cs * 0.05, cx, cy - cs * 0.35, cs * 0.75);
+      g.addColorStop(0, 'rgba(255,240,170,' + (0.75 * k) + ')'); g.addColorStop(1, 'rgba(255,210,63,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy - cs * 0.35, cs * 0.75, cs * 0.95, 0, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.restore();
   };
+
+  function levelPlate(ctx, b, cs, cx, cy) {
+    var bx = cx - cs * 0.34, by = cy + cs * 0.3, txt = String(Math.round(b.lv || 0));
+    ctx.font = 'bold ' + Math.round(cs * 0.22) + 'px "Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var tw = ctx.measureText(txt).width + cs * 0.12, col = A.lvColor(b.lv / SV.D.towers[b.type].max);
+    A.rr(ctx, bx - tw / 2, by - cs * 0.11, tw, cs * 0.22, cs * 0.08);
+    ctx.fillStyle = 'rgba(30,20,10,0.78)'; ctx.fill();
+    ctx.lineWidth = Math.max(1, cs * 0.025); ctx.strokeStyle = col; ctx.stroke();
+    ctx.fillStyle = col; ctx.fillText(txt, bx, by + 1);
+  }
 
   /* 宝石插槽：位置/大小按各塔外框的比例给（x,y 是外框内的相对坐标，r 是相对外框宽） */
   var GEM_SOCKET = {

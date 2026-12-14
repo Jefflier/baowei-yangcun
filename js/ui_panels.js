@@ -53,6 +53,7 @@
       h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'bold', style: { width: '80px' }, text: '难度' }), ...G.DIFF.map((d, i) => h('button', { class: 'btn sm ' + ((s.diff != null ? s.diff : 1) === i ? 'orange' : 'gray'), title: d.d, text: d.n, onclick: e => { s.diff = i; G.persist(true); e.target.parentElement.querySelectorAll('.btn').forEach((b, j) => { b.className = 'btn sm ' + (j === i ? 'orange' : 'gray'); }); } })), h('span', { class: 'small muted', text: '（下一局生效）' })),
       tog('显示伤害数字', 'dmg'), tog('显示狼的台词气泡', 'talk'), tog('默认显示网格', 'grid'), tog('默认显示走狼路线', 'path'), tog('自动开怪（下一波自动到来）', 'autoWave'), tog('显示教学提示', 'tips'),
       h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'bold', style: { width: '80px' }, text: '兑换码' }), h('button', { class: 'btn sm orange', text: '🎁 输入兑换码', onclick: () => { click(); P.redeem(); } })),
+      UI.hooks.settingsRows ? UI.hooks.settingsRows() : null,       // 外壳加的设置项（安卓 App 的广告隐私选项）
       h('div', { class: 'hr' }),
       h('div', { class: 'bold', text: '存档管理' }), code,
       h('div', { class: 'row', style: { marginTop: '6px' } },
@@ -147,8 +148,11 @@
     const s = G.save; let m;
     // 商店条目的图标：宝石/羊/留声机/棒棒糖/银币/炸弹各走各的，最后才当狼卡
     const shopIcon = (it) => {
-      if (it.id.startsWith('shard') || it.id === 'crystal' || it.id === 'gem3' || it.id === 'essence')
-        return UI.gemImg(it.pick ? 1 : 3, it.id === 'crystal' ? 2 : it.id === 'gem3' ? 3 : it.id === 'essence' ? 4 : 1, 40);
+      if (it.id.startsWith('shard') || it.id === 'crystal' || it.id === 'gem3' || it.id === 'essence' || it.id === 'gem5')
+        return UI.gemImg(it.pick ? 1 : 3, it.id === 'crystal' ? 2 : it.id === 'gem3' ? 3 : it.id === 'essence' ? 4 : it.id === 'gem5' ? 5 : 1, 40);
+      if (it.id === 'bag') return UI.gemImg(5, 5, 40);
+      if (it.id === 'wshard') return h('div', { style: { fontSize: '34px' }, text: '🐺' });
+      if (it.id === 'wolffood') return h('div', { style: { fontSize: '34px' }, text: '🍖' });
       if (it.id.startsWith('straw')) return h('div', { style: { fontSize: '34px' }, text: '🐑' });
       if (it.id.startsWith('phono')) return h('div', { style: { fontSize: '34px' }, text: '📻' });
       if (it.id === 'lolli') return UI.candyImg();
@@ -215,38 +219,40 @@
   };
 
   /* ================= 任务 & 成就 ================= */
-  P.tasks = function () {
+  P.tasks = function (startTab) {
     const s = G.save; G.dailyReset();
+    // 每张卡片单独兜底：哪一条数据坏了只坏那一条，整个布告栏照样打得开（以前一条出错整页打不开）
+    const safe = (what, fn) => { try { return fn(); } catch (e) { console.error('[布告栏]', what, e); return h('div', { class: 'card small muted', text: what + ' 显示出错：' + e.message }); } };
     const render = (tab, redraw) => {
       if (tab === 'daily') {
         const list = h('div', { class: 'col', style: { width: '720px' } });
-        s.daily.tasks.forEach(t => {
+        s.daily.tasks.forEach(t => list.appendChild(safe('每日任务 ' + t.id, () => {
           const inf = G.taskInfo(t), done = t.prog >= inf.need;
-          list.appendChild(h('div', { class: 'card row', style: { opacity: t.claimed ? 0.55 : 1 } },
+          return h('div', { class: 'card row', style: { opacity: t.claimed ? 0.55 : 1 } },
             h('div', { style: { fontSize: '30px', width: '40px', textAlign: 'center' }, text: { kill: '🐺', clear: '🏆', build: '🔨', fuse: '💎', mine: '⛏', arena: '⚔', whack: '🔨' }[t.id] }),
             h('div', { class: 'grow' }, h('b', { text: inf.def.name + '（' + Math.min(t.prog, inf.need) + '/' + inf.need + inf.def.unit + '）' }), h('div', { class: 'bar', style: { marginTop: '3px' } }, h('i', { style: { width: Math.min(100, t.prog / inf.need * 100) + '%' } }))),
             h('div', { class: 'row', style: { gap: '3px' } }, inf.rewards.map(UI.lootChip)),
-            h('button', { class: 'btn sm ' + (t.claimed ? 'gray' : done ? 'green' : 'gray'), text: t.claimed ? '已领取' : done ? '领取' : '未完成', onclick: () => { const r = G.claimTask(t); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } })));
-        });
+            h('button', { class: 'btn sm ' + (t.claimed ? 'gray' : done ? 'green' : 'gray'), text: t.claimed ? '已领取' : done ? '领取' : '未完成', onclick: () => { const r = G.claimTask(t); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } }));
+        })));
         return h('div', null, h('div', { class: 'small muted', style: { marginBottom: '6px' }, text: '每日任务每天 0 点刷新。' }), list);
       }
       const list = h('div', { class: 'grid', style: { gridTemplateColumns: '1fr 1fr', width: '860px' } });
       const groups = {};
       G.ACH.forEach(a => { (groups[a.group] = groups[a.group] || []).push(a); });
       // 每组显示当前进行中的一条
-      Object.keys(groups).forEach(g => {
+      Object.keys(groups).forEach(g => list.appendChild(safe('成就 ' + g, () => {
         const arr = groups[g];
         let cur = arr.find(a => { const r = s.ach[a.id]; return !r || !r.claimed; }) || arr[arr.length - 1];
         const rec = s.ach[cur.id] || {}; const v = Math.min(cur.goal, cur.get(s));
         const claimable = rec.done && !rec.claimed;
-        list.appendChild(h('div', { class: 'card row' },
+        return h('div', { class: 'card row' },
           h('div', { style: { fontSize: '28px' }, text: rec.claimed && cur === arr[arr.length - 1] ? '🏅' : '🏆' }),
           h('div', { class: 'grow' }, h('b', { text: cur.name }), h('div', { class: 'small muted', text: cur.desc }), h('div', { class: 'bar', style: { marginTop: '3px' } }, h('i', { style: { width: (v / cur.goal * 100) + '%' } }), h('span', { text: SV.fmt(v) + '/' + SV.fmt(cur.goal) }))),
-          h('div', { class: 'col', style: { gap: '2px', alignItems: 'flex-end' } }, h('div', { class: 'row', style: { gap: '2px' } }, cur.rw.map(UI.lootChip)), h('button', { class: 'btn xs ' + (claimable ? 'green' : 'gray'), text: rec.claimed ? '已领取' : claimable ? '领取' : '进行中', onclick: () => { const r = G.claimAch(cur); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } }))));
-      });
+          h('div', { class: 'col', style: { gap: '2px', alignItems: 'flex-end' } }, h('div', { class: 'row', style: { gap: '2px' } }, cur.rw.map(UI.lootChip)), h('button', { class: 'btn xs ' + (claimable ? 'green' : 'gray'), text: rec.claimed ? '已领取' : claimable ? '领取' : '进行中', onclick: () => { const r = G.claimAch(cur); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } })));
+      })));
       return list;
     };
-    UI.modal({ title: '📋 布告栏', body: tabsView([['daily', '每日任务', () => G.taskPending() || ''], ['ach', '成就', () => G.achPending() || '']], 'daily', render), width: 920, onClose: () => { G.persist(true); if (UI.screen === 'hub') UI.Menu.toHub(); } });
+    UI.modal({ title: '📋 布告栏', body: tabsView([['daily', '每日任务', () => G.taskPending() || ''], ['ach', '成就', () => G.achPending() || '']], startTab || 'daily', (tab, redraw) => safe('布告栏', () => render(tab, redraw))), width: 920, onClose: () => { G.persist(true); if (UI.screen === 'hub') UI.Menu.toHub(); } });
   };
 
   /* ================= 好友 / 苦工 / 敲狼 ================= */

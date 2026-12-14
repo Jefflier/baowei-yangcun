@@ -20,7 +20,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: #0f1a0c; overflow: hidden; font-family: var(--font); color: var(--ink); user-select: none; -webkit-user-select: none; }
 #stage { position: absolute; left: 50%; top: 50%; width: 1280px; height: 720px; transform-origin: 0 0; background: #20301a; overflow: hidden; }
-#cv { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; display: block; }
+#cv { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; display: block; touch-action: none; }
 #ui, .scr { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; pointer-events: none; }
 .scr { display: none; }
 .scr.on { display: block; }
@@ -152,6 +152,7 @@ button { font-family: inherit; }
 #toast-root { position: absolute; left: 0; right: 0; top: 78px; pointer-events: none; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .toast { padding: 8px 20px; border-radius: 22px; background: rgba(40,24,10,.92); border: 3px solid #ffd23f; color: #fff3c4; font-weight: 800; font-size: 16px; animation: toast 2.4s forwards; box-shadow: 0 4px 10px rgba(0,0,0,.4); }
 .toast.err { border-color: #ff6a5a; color: #ffd0c8; } .toast.good { border-color: #7dff7d; color: #d8ffd0; }
+.toast.tap { pointer-events: auto; cursor: pointer; animation-duration: 4s; } .toast.tap::after { content: ' ›'; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(-14px); } 10% { opacity: 1; transform: none; } 82% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
 #banner-root { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
 .banner { position: absolute; left: 0; right: 0; top: 220px; text-align: center; font-size: 68px; font-weight: 900; color: #fff; letter-spacing: 8px; -webkit-text-stroke: 6px #6a1a0a; paint-order: stroke fill; text-shadow: 0 8px 0 #6a1a0a; animation: banner 2.2s forwards; }
@@ -195,7 +196,8 @@ button { font-family: inherit; }
 .wbi { position: relative; width: 38px; height: 38px; border-radius: 8px; background: rgba(255,255,255,.18); }
 .wbi img { width: 100%; height: 100%; } .wbi b { position: absolute; right: -2px; bottom: -3px; font-size: 12px; background: var(--wood2); color: #fff; border-radius: 8px; padding: 0 4px; border: 1px solid #ffe9b5; }
 .wbi.boss { background: rgba(255,80,60,.35); box-shadow: 0 0 0 2px #ff5a3c; }
-.startbtn { position: absolute; left: 490px; top: 340px; transform: translate(-50%, -50%); z-index: 4; }
+.startbtn { flex: none; margin: 8px; letter-spacing: 3px; animation: startpulse 1.4s ease-in-out infinite; }
+@keyframes startpulse { 0%, 100% { filter: none; } 50% { filter: brightness(1.15) drop-shadow(0 0 6px #b8ff6a); } }
 .hintbar { position: absolute; left: 8px; bottom: 8px; z-index: 3; padding: 4px 12px; border-radius: 12px; background: rgba(40,26,14,.78); color: #ffe9b5; font-size: 12px; max-width: 700px; }
 .btop .ctl { display: flex; gap: 5px; margin-left: auto; }
 .ib { width: 38px; height: 34px; padding: 0; font-size: 17px; }
@@ -781,6 +783,275 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     return { dist, nxt, walk };
   };
 
+  /* ---------- 飞行狼的空中路线 ----------
+   * 原作的飞行狼不是直线飞向羊村，而是在高度 1100 的「空中层」上按格子横竖飞（社区布阵工具按技能表 Fly_Z6
+   * 整理的模型，见 tdsheep_swf/community/README.md「路线怎么算」）：
+   *  · 每格的空中高度 = 地形 + 建筑，超过 1100 就飞不过去：贴着地图边缘的不可通行地形是外围高山（飞不过去），
+   *    地图内部的矮障碍（200）直接飞过；火山 / 反应炉 / 核电厂飞不过去；特殊塔位垫高 400，
+   *    上面放散弹 / 炮 / 镶嵌塔（750~800）就挡住飞狼，哨塔 600、波动塔 200、墙和雕像挡不住
+   *  · 先取最短路（直飞与走传送阵取短的），再塑成游戏里的折线：拐 2~4 次、两次拐弯之间至少直飞 2 格，
+   *    出狼口和村口在一条直线上时也会侧移一下再回来；一样长的几条里优先从塔多的地方飞、贴着出狼口→村口那条线
+   *  · 每只飞狼在最好的几条里随机挑一条，所以不是每只都走同一条 */
+  const AIR_H = 1100, AIR_PLATFORM = 400, AIR_BAND = 2;
+  const TOWER_H = { sentry: 600, scatter: 800, cannon: 750, pulse: 200, inlay: 800 };
+  const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  // 飞不过去的格子（1 = 挡住）
+  SV.airBlocked = function (map, occ) {
+    const cols = map.cols, rows = map.rows, n = cols * rows;
+    if (!map._outer) {
+      // 外围高山：与地图边缘 2 格宽的带子连成一片的不可通行地形（只在带子里往外扩，地图内部的细墙不算）
+      const outer = new Uint8Array(n), q = [];
+      const push = (x, y) => { if (x < 0 || y < 0 || x >= cols || y >= rows) return; const i = y * cols + x; if (outer[i] || map.type[i] !== 0) return; outer[i] = 1; q.push(i); };
+      for (let d = 0; d <= AIR_BAND; d++) {
+        for (let x = 0; x < cols; x++) { push(x, d); push(x, rows - 1 - d); }
+        for (let y = 0; y < rows; y++) { push(d, y); push(cols - 1 - d, y); }
+      }
+      for (let k = 0; k < q.length; k++) {
+        const x = q[k] % cols, y = (q[k] / cols) | 0;
+        if (y <= AIR_BAND || x <= AIR_BAND || y >= rows - 1 - AIR_BAND || x >= cols - 1 - AIR_BAND) { push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1); }
+      }
+      map._outer = outer;
+    }
+    const blocked = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const f = map.feat[i], o = occ && occ[i];
+      if (map._outer[i] || f === '火山' || f === '反应炉' || f === '核电厂') blocked[i] = 1;
+      else if (map.type[i] === 6 && o && o.kind === 'tower' && AIR_PLATFORM + (TOWER_H[o.type] || 600) > AIR_H) blocked[i] = 1;
+    }
+    return blocked;
+  };
+
+  // 到最近羊村入口的空中步数（横竖走）。tele = false：直飞，绕开传送入口；tele = true：踩上传送入口就被送到出口
+  function airDist(map, blocked, tele) {
+    const cols = map.cols, rows = map.rows, dist = new Float32Array(cols * rows).fill(Infinity), dq = [];
+    for (const g of map.goals) { dist[g] = 0; dq.push(g); }
+    while (dq.length) {
+      const v = dq.shift(), d = dist[v];
+      if (tele && map.type[v] === 5) {
+        for (const a of map.teleIn[map.teleId[v]] || []) if (!blocked[a] && d < dist[a]) { dist[a] = d; dq.unshift(a); }
+      }
+      const vx = v % cols, vy = (v / cols) | 0;
+      for (const [dx, dy] of DIRS4) {
+        const x = vx + dx, y = vy + dy;
+        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        const u = y * cols + x, t = map.type[u];
+        if (blocked[u] || t === 3 || t === 4) continue;   // 传送入口只能从出口那边算过来（直飞时干脆绕开）
+        if (d + 1 < dist[u]) { dist[u] = d + 1; dq.push(u); }
+      }
+    }
+    return dist;
+  }
+
+  // 一条最短的格子路线（-1 表示在这里瞬移到下一格）
+  function airCells(map, blocked, dist, tele, s, rng) {
+    if (!isFinite(dist[s])) return null;
+    const cols = map.cols, rows = map.rows, out = [s];
+    let c = s;
+    for (let guard = 0; dist[c] > 0 && guard < 4000; guard++) {
+      if (tele && map.type[c] === 4) {
+        const outs = (map.teleOut[map.teleId[c]] || []).filter(o => !blocked[o] && dist[o] === dist[c]);
+        if (!outs.length) return null;
+        c = rng.pick(outs); out.push(-1, c); continue;
+      }
+      const cx = c % cols, cy = (c / cols) | 0, nb = [];
+      for (const [dx, dy] of DIRS4) {
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        const u = y * cols + x;
+        if (dist[u] === dist[c] - 1) nb.push(u);
+      }
+      if (!nb.length) return null;
+      c = rng.pick(nb); out.push(c);
+    }
+    return out;
+  }
+
+  // S → T 的折线：状态 = 格子 + 朝向 + 这段飞了几格（够 runCap 就封顶）+ 拐了几次；按步数一层层搜，所以先找到的都是最短的
+  function shapeSearch(map, ok, S, T, runCap, maxTurns) {
+    const cols = map.cols, rows = map.rows, mod = maxTurns + 1;
+    const key = (c, d, run, t) => ((c * 4 + d) * (runCap + 1) + run) * mod + t;
+    const steps = new Map(), preds = new Map(), q = [], goal = [];
+    const add = (c, d, run, t, from, st) => {
+      const k = key(c, d, run, t), s0 = steps.get(k);
+      if (s0 !== undefined) {
+        const a = preds.get(k);
+        if (s0 === st && from >= 0 && a.length < 3 && a.indexOf(from) < 0) a.push(from);   // 同样短的才留作备选
+        return;
+      }
+      steps.set(k, st); preds.set(k, from >= 0 ? [from] : []); q.push(k);
+      if (c === T) goal.push({ k, st, t });
+    };
+    const nbr = (c, d) => { const x = c % cols + DIRS4[d][0], y = ((c / cols) | 0) + DIRS4[d][1]; return x < 0 || y < 0 || x >= cols || y >= rows ? -1 : y * cols + x; };
+    const cellOf = k => Math.floor(Math.floor(k / mod) / (runCap + 1) / 4);
+    for (let d = 0; d < 4; d++) { const u = nbr(S, d); if (u >= 0 && ok(u)) add(u, d, 1, 0, -1, 1); }
+    for (let h = 0; h < q.length; h++) {
+      const k = q[h], t = k % mod, x = (k - t) / mod, run = x % (runCap + 1), x2 = (x - run) / (runCap + 1), d = x2 % 4, c = (x2 - d) / 4;
+      if (c === T) continue;
+      const st = steps.get(k);
+      const u = nbr(c, d);
+      if (u >= 0 && ok(u)) add(u, d, Math.min(runCap, run + 1), t, k, st + 1);
+      if (run >= runCap && t < maxTurns) {                     // 拐弯：这一段要够长，也不许原路折回
+        for (let d2 = 0; d2 < 4; d2++) {
+          if (d2 === d || (DIRS4[d2][0] === -DIRS4[d][0] && DIRS4[d2][1] === -DIRS4[d][1])) continue;
+          const v = nbr(c, d2);
+          if (v >= 0 && ok(v)) add(v, d2, 1, t + 1, k, st + 1);
+        }
+      }
+    }
+    return { goal, preds, cellOf, S };
+  }
+  // 从搜索结果里挑几条：只要最短的，按拐弯次数的偏好（prefs 依次放宽）
+  function shapePick(sr, prefs, limit, rng) {
+    if (!sr.goal.length) return [];
+    let best = Infinity;
+    for (const g of sr.goal) best = Math.min(best, g.st);
+    const short = sr.goal.filter(g => g.st === best);
+    for (const pref of prefs) {
+      const cands = short.filter(g => pref.indexOf(g.t) >= 0).sort((a, b) => a.t - b.t);
+      if (!cands.length) continue;
+      const out = [], seen = new Set();
+      for (let i = 0; i < 40 && out.length < limit; i++) {
+        let k = (i === 0 ? cands[0] : rng.pick(cands)).k;
+        const rev = [];
+        for (let guard = 0; guard < 4000; guard++) { rev.push(sr.cellOf(k)); const a = sr.preds.get(k); if (!a.length) break; k = rng.pick(a); }
+        rev.push(sr.S); rev.reverse();
+        const sig = rev.join(',');
+        if (!seen.has(sig)) { seen.add(sig); out.push(rev); }
+      }
+      if (out.length) return out;
+    }
+    return [];
+  }
+  // 出狼口和村口在一条直线上：游戏里也会拐两次，侧移出去再回来
+  function shapeArc(map, ok, S, T) {
+    const cols = map.cols, sx = S % cols, sy = (S / cols) | 0, tx = T % cols, ty = (T / cols) | 0;
+    const vert = sx === tx, mainLen = Math.abs(vert ? ty - sy : tx - sx);
+    if (mainLen < 2) return [];
+    const md = vert ? [0, Math.sign(ty - sy)] : [Math.sign(tx - sx), 0], side = vert ? [1, 0] : [0, 1];
+    const found = [], seen = new Set();
+    const walk = legs => {
+      let x = sx, y = sy; const cells = [S];
+      for (const [dx, dy, len] of legs) for (let k = 0; k < len; k++) {
+        x += dx; y += dy;
+        if (x < 0 || y < 0 || x >= cols || y >= map.rows) return;
+        const c = y * cols + x; if (!ok(c)) return; cells.push(c);
+      }
+      if (x !== tx || y !== ty) return;
+      const sig = cells.join(','); if (!seen.has(sig)) { seen.add(sig); found.push(cells); }
+    };
+    for (const sg of [1, -1]) {
+      const sd = [side[0] * sg, side[1] * sg];
+      // 游戏里最常见：先飞 1~2 格 → 侧移 1~2 格 → 长长一段 → 侧移回来 → 收尾
+      for (const sl of [1, 2]) for (let a = 1; a <= 2 && a < mainLen; a++) for (let b = mainLen - a - 1; b >= 1; b--) {
+        walk([[md[0], md[1], a], [sd[0], sd[1], sl], [md[0], md[1], b], [-sd[0], -sd[1], sl], [md[0], md[1], mainLen - a - b]]);
+      }
+      // 起点贴着墙时：一出来就侧移
+      for (const sl of [2, 3]) for (let m1 = 2; m1 <= mainLen - 2; m1++) {
+        walk([[sd[0], sd[1], sl], [md[0], md[1], m1], [-sd[0], -sd[1], sl], [md[0], md[1], mainLen - m1]]);
+      }
+    }
+    return found;
+  }
+  // 一段直飞的路 → 拐 2~4 次的几条折线；迷宫图绕不开时先放宽拐弯次数，再放宽每段至少几格
+  function shapeStair(map, ok, S, T, rng) {
+    const cols = map.cols, sx = S % cols, sy = (S / cols) | 0, tx = T % cols, ty = (T / cols) | 0;
+    if (Math.abs(tx - sx) + Math.abs(ty - sy) < 2) return [];
+    if (sx === tx || sy === ty) { const arc = shapeArc(map, ok, S, T); if (arc.length) return arc; }
+    const prefs = [[2, 3, 4], [0, 1], [5, 6]];
+    let fallback = null;
+    for (const [runCap, maxTurns] of [[2, 4], [2, 6], [2, 8], [1, 6], [1, 8], [1, 10], [1, 12]]) {
+      const out = shapePick(shapeSearch(map, ok, S, T, runCap, maxTurns), prefs, 6, rng);
+      if (out.length >= 3) return out;
+      if (out.length && !fallback) fallback = out;
+    }
+    return fallback || [];
+  }
+  // 有传送阵的路线：每段只求尽量少拐弯
+  function shapeSmooth(map, ok, S, T, rng) {
+    for (const [runCap, maxTurns] of [[2, 6], [2, 8], [1, 12]]) {
+      const few = shapePick(shapeSearch(map, ok, S, T, runCap, maxTurns), [[0, 1], [2, 3, 4], [5, 6, 7, 8]], 1, rng);
+      if (few.length) return few[0];
+    }
+    return null;
+  }
+  // 几条候选按原作的偏好排：不许为了绕塔多飞，一样长时经过的塔越多越好（出狼口那半程更看重），贴着出狼口→村口那条直线
+  function scoreRoutes(map, occ, list, rng) {
+    const cols = map.cols, minLen = Math.min(...list.map(c => c.length));
+    const tower = c => { const o = occ && occ[c]; return o && o.kind === 'tower'; };
+    const scored = list.map(cells => {
+      const n = cells.length, A = cells[0], B = cells[n - 1];
+      const ax = A % cols, ay = (A / cols) | 0, bx = B % cols, by = (B / cols) | 0, dx = Math.sign(bx - ax), dy = Math.sign(by - ay);
+      let all = 0, first = 0, dev = 0;
+      cells.forEach((c, i) => {
+        if (tower(c)) { all++; if (i < Math.max(2, n / 3)) first++; }
+        const cx = c % cols, cy = (c / cols) | 0;
+        dev = Math.max(dev, Math.abs((cx - ax) * dy - (cy - ay) * dx) / Math.max(1, Math.abs(dx) + Math.abs(dy)));
+      });
+      const devScore = dev <= 1.2 ? 1.6 : dev <= 2.2 ? 0.4 : -dev;
+      return { cells, score: all + first * 1.5 + devScore - Math.max(0, n - minLen) * 3 + rng.next() * 0.5 };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 4).map(s => s.cells);
+  }
+  // 格子路线 → 拐点（pts[k].tp = 瞬移到这一点；rem[k] = 从这一点飞到终点还有多远）
+  function toRoute(map, cells) {
+    const cols = map.cols, raw = [];
+    let tp = false;
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k];
+      if (c === -1) { tp = true; if (raw.length) raw[raw.length - 1].keep = true; continue; }
+      raw.push({ x: c % cols + 0.5, y: ((c / cols) | 0) + 0.5, c, ci: k, tp, keep: tp });
+      tp = false;
+    }
+    const pts = [];
+    raw.forEach((p, i) => {
+      const a = pts[pts.length - 1], b = raw[i + 1];
+      if (a && b && !p.keep && !b.tp && ((a.x === p.x && p.x === b.x) || (a.y === p.y && p.y === b.y))) return;   // 直线中间的点省掉
+      pts.push(p);
+    });
+    const rem = new Array(pts.length).fill(0);
+    for (let k = pts.length - 2; k >= 0; k--) rem[k] = rem[k + 1] + (pts[k + 1].tp ? 0 : Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].y - pts[k].y));
+    return { pts, rem, cells };
+  }
+
+  // 一张图当前布阵下的空中层（建造 / 出售 / 搬迁后要重算）
+  SV.airPlan = function (map, occ) {
+    const blocked = SV.airBlocked(map, occ);
+    return { blocked, dD: airDist(map, blocked, false), dT: airDist(map, blocked, true), cache: new Map() };
+  };
+  // 从格子 start 出发的几条候选飞行路线（好的在前）；飞不到村口返回 []
+  SV.airRoutes = function (map, plan, occ, start, rng) {
+    const { blocked, dD, dT } = plan;
+    const tele = dT[start] < dD[start];
+    const cells = airCells(map, blocked, tele ? dT : dD, tele, start, rng);
+    if (!cells) return [];
+    const segs = [[]];
+    for (const c of cells) { if (c === -1) segs.push([]); else segs[segs.length - 1].push(c); }
+    const okTo = T => c => c === T || (!blocked[c] && map.type[c] !== 3 && map.type[c] !== 4);
+    let list;
+    if (segs.length === 1) {
+      const seg = segs[0];
+      if (seg.length < 3) list = [seg];
+      else {
+        // 进村那一步不动（进村方向还是原来的），前面的塑成折线
+        const head = seg.slice(0, -1), S = head[0], T = head[head.length - 1];
+        list = shapeStair(map, okTo(T), S, T, rng).map(c => c.concat(seg[seg.length - 1]));
+        if (!list.length) list = [seg];
+        list = scoreRoutes(map, occ, list, rng);
+      }
+    } else {
+      const joined = [];
+      segs.forEach((seg, i) => {
+        if (i) joined.push(-1);
+        const S = seg[0], T = seg[seg.length - 1];
+        joined.push(...(seg.length >= 3 && shapeSmooth(map, okTo(T), S, T, rng) || seg));
+      });
+      list = [joined];
+    }
+    return list.map(c => toRoute(map, c));
+  };
+
   /* ---------- 存档辅助 ---------- */
   SV.store = {
     get(k, def) { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch (e) { return def; } },
@@ -986,6 +1257,7 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     this.spend(cost);
     if (b.gem) this.takeGem(b.gem);
     this.buildings.push(b);
+    this.airChanged();
     if (kind === 'tower') { this.spentTower += cost; this.stats.towersBuilt++; }
     this.recalcAuras();
     this.emit('build', b);
@@ -1008,6 +1280,7 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     this.buildings.splice(idx, 1);
     this.occ[b.i] = null;
     if (b.block && this.map.type[b.i] === 1) this.refreshField();
+    this.airChanged();
     this.recalcAuras();
     this.emit('sell', b);
     return true;
@@ -1041,7 +1314,11 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     if (toLv <= b.lv) return { ok: false, msg: b.lv >= max ? '已达等级上限' : '' };
     const cost = this.towerCost(b.type, toLv) - this.towerCost(b.type, b.lv);
     if (!this.canAfford(cost)) return { ok: false, msg: '银币不足（需要 ' + SV.fmt(cost) + '）' };
+    const T = D.towers[b.type], tierOf = lv => Math.min(4, Math.floor(lv / T.max * 5 + 1e-9));
+    const up = tierOf(toLv) > tierOf(b.lv);
     this.spend(cost); b.paid += cost; this.spentTower += cost; b.lv = toLv; b.flash = 0.5;
+    // 升级的反馈：塔上冒「↑ Lv.N」，换了外观档位冒「升阶！」
+    if (this.floats.length < 60) this.floats.push({ x: b.x + 0.5, y: b.y - 0.1, text: up ? '升阶！Lv.' + toLv : '↑ Lv.' + toLv, t: 0, ttl: 1.0, crit: up });
     this.emit('upgrade', b);
     return { ok: true, cost };
   };
@@ -1081,6 +1358,7 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
       for (const w of this.wolves) if (!w.fly) w.tx = -1;
     }
     this.spend(fee);
+    this.airChanged();
     this.recalcAuras();
     this.emit('move', b);
     return { ok: true };
@@ -1513,7 +1791,10 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
 
   /* ---------- 目标选择 ---------- */
   P.wolfPathDist = function (w) {
-    if (w.fly) return Math.hypot(w.gx - w.x, w.gy - w.y) * 1.02;
+    if (w.fly) {
+      const r = w.route, p = r && r.pts[w.ri];
+      return (p ? Math.hypot(p.x - w.x, p.y - w.y) + r.rem[w.ri] : Math.hypot(w.gx - w.x, w.gy - w.y)) * 1.02;
+    }
     const c = (w.y | 0) * this.cols + (w.x | 0);
     const d = this.field.dist[c];
     return isFinite(d) ? d : 999;
@@ -1630,7 +1911,11 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
   };
 
   P.wolfVel = function (w) {
-    if (w.fly) { const d = Math.hypot(w.gx - w.x, w.gy - w.y) || 1; const s = this.wolfSpeed(w); return { x: (w.gx - w.x) / d * s, y: (w.gy - w.y) / d * s }; }
+    if (w.fly) {
+      const p = (w.route && w.route.pts[w.ri]) || { x: w.gx, y: w.gy };
+      const d = Math.hypot(p.x - w.x, p.y - w.y) || 1, s = this.wolfSpeed(w);
+      return { x: (p.x - w.x) / d * s, y: (p.y - w.y) / d * s };
+    }
     if (w.tx < 0) return { x: 0, y: 0 };
     const dx = w.tx - w.x, dy = w.ty - w.y, d = Math.hypot(dx, dy) || 1, s = this.wolfSpeed(w);
     return { x: dx / d * s, y: dy / d * s };
@@ -1798,7 +2083,16 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
   P.stun = function (w, dur) { w.stunT = Math.max(w.stunT, dur); this.cancelCasts(w); };
   P.cancelCasts = function (w) { w.casting = 0; };
   P.pushBack = function (w, d) {
-    if (w.fly) { w.x -= (w.gx - w.x) / (Math.hypot(w.gx - w.x, w.gy - w.y) || 1) * d * 0.5; return; }
+    if (w.fly) {
+      // 飞狼沿着来路往回退（不越过上一个拐点）
+      const p = w.route && w.route.pts[w.ri - 1];
+      if (!p) { w.x -= (w.gx - w.x) / (Math.hypot(w.gx - w.x, w.gy - w.y) || 1) * d * 0.5; return; }
+      const dx = p.x - w.x, dy = p.y - w.y, dd = Math.hypot(dx, dy);
+      if (dd < 1e-3) return;
+      const m = Math.min(d * 0.5, dd);
+      w.x += dx / dd * m; w.y += dy / dd * m;
+      return;
+    }
     const dx = w.lastx - w.x, dy = w.lasty - w.y, dd = Math.hypot(dx, dy);
     if (dd < 1e-3) return;
     const m = Math.min(d, dd);
@@ -1858,6 +2152,7 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     let bg = -1, bd = Infinity;
     for (const g of this.map.goals) { const gx = (g % this.cols) + 0.5, gy = ((g / this.cols) | 0) + 0.5; const d = Math.hypot(gx - w.x, gy - w.y); if (d < bd) { bd = d; bg = g; } }
     w.gx = (bg % this.cols) + 0.5; w.gy = ((bg / this.cols) | 0) + 0.5;
+    if (w.fly) this.planFlight(w);
     this.initSkills(w);
     this.wolves.push(w);
     if (w.boss && this.fx.length < 180) this.fx.push({ type: 'boss', x: w.x, y: w.y, t: 0, ttl: 1.2 });   // 出场警告圈（原作 effectBoss）
@@ -1940,16 +2235,63 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     }
   };
 
+  /* 飞狼的路线：按原作的空中层规划（SV.airRoutes，js/core.js），在最好的几条里随机挑一条。
+     布阵一变就作废缓存，新出来的飞狼按新布阵挑路；已经在飞的只有前路被挡住时才改道 */
+  P.airPlanNow = function () {
+    if (!this._air) this._air = SV.airPlan(this.map, this.occ);
+    return this._air;
+  };
+  P.airRoutesFrom = function (c) {
+    const plan = this.airPlanNow();
+    let list = plan.cache.get(c);
+    if (!list) { list = SV.airRoutes(this.map, plan, this.occ, c, this.rng); plan.cache.set(c, list); }
+    return list;
+  };
+  P.planFlight = function (w) {
+    const list = this.airRoutesFrom(SV.clamp(w.y | 0, 0, this.rows - 1) * this.cols + SV.clamp(w.x | 0, 0, this.cols - 1));
+    w.route = list.length ? list[Math.floor(this.rng.next() * Math.min(3, list.length))] : null;   // 飞不到村口（不该发生）就退回直线
+    w.ri = 1;
+  };
+  P.airChanged = function () {
+    if (!this._air) return;
+    this._air = null;
+    const blocked = SV.airBlocked(this.map, this.occ);
+    for (const w of this.wolves) {
+      if (!w.fly || !w.alive || !w.route) continue;
+      const from = w.route.pts[Math.max(0, w.ri - 1)].ci;
+      if (w.route.cells.slice(from).some(c => c >= 0 && blocked[c])) w.route = undefined;   // 前路被高塔挡住：下一帧从这里重新规划
+    }
+  };
+
   P.moveWolf = function (w, dt) {
     let move = this.wolfSpeed(w) * dt;
     w.walk += move * 6;
     if (w.fly) {
-      const dx = w.gx - w.x, dy = w.gy - w.y, d = Math.hypot(dx, dy);
-      if (d <= move + 0.05) { w.x = w.gx; w.y = w.gy; this.leakWolf(w); return; }
-        w.x += dx / d * move; w.y += dy / d * move;
-        if (Math.abs(dx) > 0.05) w.dir = dx > 0 ? 1 : -1;
-        // 原作狼模型有 d/l/u/r 四个朝向，这里记下当前朝向（供原版图集使用）
-        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) w.wdir = Math.abs(dy) > Math.abs(dx) * 1.2 ? (dy > 0 ? 'd' : 'u') : (dx > 0 ? 'r' : 'l');
+      if (w.route === undefined) this.planFlight(w);
+      const r = w.route;
+      while (move > 1e-6) {
+        const p = r ? r.pts[w.ri] : { x: w.gx, y: w.gy };
+        if (!p) { this.leakWolf(w); return; }
+        const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
+        if (d <= move + 1e-6) {
+          w.x = p.x; w.y = p.y; move -= d;
+          if (!r) { this.leakWolf(w); return; }
+          w.ri++;
+          const nx = r.pts[w.ri];
+          if (!nx) { this.leakWolf(w); return; }
+          if (nx.tp) {                                     // 传送阵：瞬移到出口
+            this.fx.push({ type: 'tele', x: w.x, y: w.y, t: 0, ttl: 0.4 });
+            w.x = nx.x; w.y = nx.y; w.ri++;
+            this.fx.push({ type: 'tele', x: w.x, y: w.y, t: 0, ttl: 0.4 });
+            if (!r.pts[w.ri]) { this.leakWolf(w); return; }
+          }
+        } else {
+          w.x += dx / d * move; w.y += dy / d * move; move = 0;
+          if (Math.abs(dx) > 0.05) w.dir = dx > 0 ? 1 : -1;
+          // 原作狼模型有 d/l/u/r 四个朝向，这里记下当前朝向（供原版图集使用）
+          if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) w.wdir = Math.abs(dy) > Math.abs(dx) * 1.2 ? (dy > 0 ? 'd' : 'u') : (dx > 0 ? 'r' : 'l');
+        }
+      }
       return;
     }
     let guard = 0;
@@ -2294,16 +2636,18 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     return list;
   };
 
-  /* 飞行狼的直线航线采样点（格坐标） */
+  /* 飞行狼航线的采样点（格坐标）：沿每个出狼口最可能的那条空中路线（SV.airRoutes）每半格取一点 */
   AI.airPoints = function (B) {
     const pts = [];
     for (const s of B.map.spawns) {
-      const sx = (s % B.cols) + 0.5, sy = ((s / B.cols) | 0) + 0.5;
-      let bg = -1, bd = Infinity;
-      for (const g of B.map.goals) { const gx = (g % B.cols) + 0.5, gy = ((g / B.cols) | 0) + 0.5, d = Math.hypot(gx - sx, gy - sy); if (d < bd) { bd = d; bg = g; } }
-      if (bg < 0) continue;
-      const gx = (bg % B.cols) + 0.5, gy = ((bg / B.cols) | 0) + 0.5, n = Math.max(2, Math.ceil(bd * 2));
-      for (let k = 0; k <= n; k++) pts.push([sx + (gx - sx) * k / n, sy + (gy - sy) * k / n]);
+      const r = B.airRoutesFrom(s)[0];
+      if (!r) continue;
+      for (let k = 1; k < r.pts.length; k++) {
+        const a = r.pts[k - 1], b = r.pts[k];
+        if (b.tp) continue;                     // 传送阵瞬移那一下不在空中
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2));
+        for (let j = k === 1 ? 0 : 1; j <= n; j++) pts.push([a.x + (b.x - a.x) * j / n, a.y + (b.y - a.y) * j / n]);
+      }
     }
     return pts;
   };
@@ -3765,8 +4109,16 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
    *  防御塔（2.5D：顶面亮、正面暗；随等级出现旗帜/金边/光环等外观进阶）
    *  cx,cy = 格子中心；opts:{mini}
    * ============================================================ */
+  /* 塔的五档外观（原作 石 / 蓝 / 黄 / 红 / 金）：每升到上限的 20% 换一档，满级前 80% 就是金色。
+     以前是 30% / 55% / 80% / 100%，前三十级怎么升都长一个样，玩家以为升级没反应 */
+  function towerTier(b) {
+    const lf = b.lv / SV.D.towers[b.type].max;
+    return lf >= 0.8 ? 4 : lf >= 0.6 ? 3 : lf >= 0.4 ? 2 : lf >= 0.2 ? 1 : 0;
+  }
+  Art.towerTier = towerTier;
+  // 等级数字的颜色跟着外观档位走，满级是红色
   function lvColor(frac) {
-    return frac >= 1 ? '#ff4d4d' : frac >= 0.8 ? '#ffd23f' : frac >= 0.55 ? '#b78bff' : frac >= 0.3 ? '#dfe6ee' : '#d99a5b';
+    return frac >= 1 ? '#ff4d4d' : frac >= 0.8 ? '#ffd23f' : frac >= 0.6 ? '#ff9a6a' : frac >= 0.4 ? '#ffe680' : frac >= 0.2 ? '#8fd3ff' : '#e6dccb';
   }
   Art.lvColor = lvColor;
 
@@ -3789,7 +4141,7 @@ window.SVD = {"towers":{"sentry":{"n":"哨塔","max":100,"rate":18,"cost":[100,1
     const type = b.type, gem = b.gem, T = SV.D.towers[type];
     const aim = b.aim || 0, rec = (b.recoil || 0) > 0 ? b.recoil / 0.12 : 0;
     const gc = gem ? SV.GEM_COLORS[gem.c] : null, gh = gc ? (gem.c === 5 ? '#b38cff' : gc.hex) : null;
-    const lf = b.lv / T.max, tier = lf >= 1 ? 4 : lf >= 0.8 ? 3 : lf >= 0.55 ? 2 : lf >= 0.3 ? 1 : 0;
+    const lf = b.lv / T.max, tier = towerTier(b);
     const lw = Math.max(1.5, cs * 0.035);
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';
@@ -4929,12 +5281,8 @@ window.SVAWolfOrigin = (function () {
   function has(lib, name) { return !!(O && O.libs[lib] && O.libs[lib][name]); }
 
   /* 塔：原版的塔符号是 6 帧，第 0 帧是「建造中」的占位，导出时已经只取了 1~5，
-     所以导出数据里的下标 0~4 就是五档外观。分档点与 art_chars.js 的 tier 保持一致。 */
-  function tierFrame(b) {
-    var T = SV.D.towers[b.type];
-    var lf = b.lv / T.max;
-    return lf >= 1 ? 4 : lf >= 0.8 ? 3 : lf >= 0.55 ? 2 : lf >= 0.3 ? 1 : 0;
-  }
+     所以导出数据里的下标 0~4 就是五档外观。分档点和程序化美术共用 Art.towerTier（js/art_chars.js） */
+  function tierFrame(b) { return A.towerTier(b); }
 
   var origTower = A.drawTower;
   A.drawTower = function (ctx, b, cs, cx, cy, t, opts) {
@@ -4950,12 +5298,31 @@ window.SVAWolfOrigin = (function () {
     });
     // 宝石：原作是把镶嵌的宝石画在塔身的插槽里（镶嵌塔用原画宝石改色，其余塔画程序化宝石）
     drawSocketGem(ctx, b, cs, cx, cy, frame, key, t);
-    // 等级牌：原作只在「看对手防线」时才显示等级气泡，普通战斗里塔上是干净的，
-    // 所以默认只在选中/悬停时显示；想常显设 window.SVA_ORIGINAL_ART = {levelBadge: 'always'}
-    if (!opts.mini && cfg.levelBadge !== false &&
-        (cfg.levelBadge === 'always' || opts.sel)) levelBadge(ctx, b, cs, cx, cy, frame);
+    // 等级：选中 / 悬停时挂原作的白色气泡；平时在塔脚放一块小等级牌，颜色跟外观档位走，升级一眼就看得出来。
+    // 不想要设 window.SVA_ORIGINAL_ART = {levelBadge: false}；想一直挂气泡设 'always'
+    if (!opts.mini && cfg.levelBadge !== false) {
+      if (cfg.levelBadge === 'always' || opts.sel) levelBadge(ctx, b, cs, cx, cy, frame);
+      else levelPlate(ctx, b, cs, cx, cy);
+    }
+    // 刚升级：一圈金光
+    if (b.flash > 0) {
+      var k = Math.min(1, b.flash / 0.5);
+      var g = ctx.createRadialGradient(cx, cy - cs * 0.35, cs * 0.05, cx, cy - cs * 0.35, cs * 0.75);
+      g.addColorStop(0, 'rgba(255,240,170,' + (0.75 * k) + ')'); g.addColorStop(1, 'rgba(255,210,63,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy - cs * 0.35, cs * 0.75, cs * 0.95, 0, 0, Math.PI * 2); ctx.fill();
+    }
     ctx.restore();
   };
+
+  function levelPlate(ctx, b, cs, cx, cy) {
+    var bx = cx - cs * 0.34, by = cy + cs * 0.3, txt = String(Math.round(b.lv || 0));
+    ctx.font = 'bold ' + Math.round(cs * 0.22) + 'px "Microsoft YaHei",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    var tw = ctx.measureText(txt).width + cs * 0.12, col = A.lvColor(b.lv / SV.D.towers[b.type].max);
+    A.rr(ctx, bx - tw / 2, by - cs * 0.11, tw, cs * 0.22, cs * 0.08);
+    ctx.fillStyle = 'rgba(30,20,10,0.78)'; ctx.fill();
+    ctx.lineWidth = Math.max(1, cs * 0.025); ctx.strokeStyle = col; ctx.stroke();
+    ctx.fillStyle = col; ctx.fillText(txt, bx, by + 1);
+  }
 
   /* 宝石插槽：位置/大小按各塔外框的比例给（x,y 是外框内的相对坐标，r 是相对外框宽） */
   var GEM_SOCKET = {
@@ -5603,13 +5970,14 @@ window.SVAWolfOrigin = (function () {
       while (c >= 0 && guard++ < 400) { const n = B.field.nxt[c]; if (n < 0) break; ctx.lineTo(ox + (n % B.cols + 0.5) * cs, oy + ((n / B.cols | 0) + 0.5) * cs); c = n; if (B.map.type[c] === 5) { ctx.moveTo(ox + (c % B.cols + 0.5) * cs, oy + ((c / B.cols | 0) + 0.5) * cs); } }
       ctx.stroke();
     }
-    // 飞行路线
-    ctx.strokeStyle = 'rgba(120,200,255,0.6)';
+    // 飞行路线：每个出狼口画最可能的那一条（飞狼在最好的几条里随机挑，见 SV.airRoutes）
+    ctx.strokeStyle = 'rgba(120,200,255,0.75)';
     for (const s of B.map.spawns) {
-      let bg = -1, bd = Infinity; const sx = s % B.cols + 0.5, sy = (s / B.cols | 0) + 0.5;
-      for (const g of B.map.goals) { const gx = g % B.cols + 0.5, gy = (g / B.cols | 0) + 0.5, d = Math.hypot(gx - sx, gy - sy); if (d < bd) { bd = d; bg = g; } }
-      if (bg < 0) continue;
-      ctx.beginPath(); ctx.moveTo(ox + sx * cs, oy + sy * cs); ctx.lineTo(ox + (bg % B.cols + 0.5) * cs, oy + ((bg / B.cols | 0) + 0.5) * cs); ctx.stroke();
+      const r = B.airRoutesFrom && B.airRoutesFrom(s)[0];
+      if (!r) continue;
+      ctx.beginPath();
+      r.pts.forEach((p, k) => { const x = ox + p.x * cs, y = oy + p.y * cs; if (k === 0 || p.tp) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke();
     }
     ctx.setLineDash([]); ctx.restore();
   };
@@ -6573,7 +6941,8 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
       const m = D.maps[idx];
       cum += (m.inf ? 2400 : m.w.sc) * SV.mapExpPerPop(idx);
     }
-    Object.assign(LVREQ, { 0: 1, 1: 1, 2: 2, 3: 4, 4: 5, 24: 3, 40: 45, 41: 48, 37: 58, 38: 58 });
+    // 防线 / 香树镇以前要 58 级，比第四大陆别的图（最高 48）都高：其它图全通关了这两张还进不去。和金沙桥一样 48 级
+    Object.assign(LVREQ, { 0: 1, 1: 1, 2: 2, 3: 4, 4: 5, 24: 3, 40: 45, 41: 48, 37: 48, 38: 48 });
   })();
   G.mapReq = idx => ({ pre: PRE[idx] || [], lv: LVREQ[idx] || 1 });
   G.campaignOrder = CAMPAIGN;
@@ -6666,6 +7035,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     if (l.type === 'bag') return '大宝袋：强化黑宝石 ×1';
     if (l.type === 'exp') return '经验 ×' + l.n;
     if (l.type === 'wolfShard') return (D.wolves[l.id] ? D.wolves[l.id].n : l.id) + ' 狼卡碎片 ×' + l.n;
+    if (l.type === 'wolfExp') return '上场狼经验 +' + l.n;
     if (l.type === 'item') return ({ lollipop: '棒棒糖', straw: '稻草羊', phono: '留声机', bomb: '炸弹' }[l.id]) + (l.lv ? ['·初级', '·中级', '·高级'][l.lv - 1] : '') + ' ×' + l.n;
     return '?';
   };
@@ -6754,6 +7124,10 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
         gemsOut.push({ type: 'gem', c, t, n: 1 + (B.rng.next() < 0.3 ? 1 : 0) });
       }
       if (w >= 30) gemsOut.push({ type: 'points', n: Math.floor(w / 10) });
+      // 特殊狼卡：每个宝箱都有几率掉杨六狼碎片，坚持到 70 波以上再掷一次僵尸狼王
+      const own = id => s.wolves.owned[id];
+      for (let k = 0; k < chests; k++) if (!own('yll_B') && B.rng.next() < 0.25) gemsOut.push({ type: 'wolfShard', id: 'yll_B', n: 1 + (B.rng.next() < 0.3 ? 1 : 0) });
+      if (w >= 70 && !own('jslw') && B.rng.next() < 0.6) gemsOut.push({ type: 'wolfShard', id: 'jslw', n: 2 + (w >= 110 ? 2 : 0) });
       if (B.win) gemsOut.push({ type: 'gem', c: 5, t: Math.min(5, 3 + (B.mapIdx > 25 ? 1 : 0)), n: 1 });
       for (const l of gemsOut) G.giveLoot(l);
       out.lootList = gemsOut;
@@ -6783,6 +7157,9 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
         // 通关奖励
         const rewards = [];
         const tier = SV.clamp(1 + Math.floor(B.mapIdx / 11), 1, 5);
+        // 狼卡：键是 maps 下标（0 起），要和 camp.js 里狼卡的「获取方式」一致：菲洛克村 / 拉帕斯村 / 拉卡维村 / 赤火地带 / 虎克工厂 / 鲁姆车间
+        const cards = { 5: 'tufeil', 8: 'renzhel', 13: 'hushil', 20: 'jiangshil', 26: 'tanhuangl', 34: 'xuel_B' };
+        const card = cards[B.mapIdx], owned = id => s.wolves.owned[id];
         if (out.firstClear) {
           rewards.push({ type: 'silver', n: 1200 + Math.min(B.mapIdx, 30) * 500 });
           rewards.push({ type: 'points', n: 2 + Math.floor(B.mapIdx / 5) });
@@ -6793,13 +7170,15 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
           if (B.mapIdx === 43) { rewards.push({ type: 'item', id: 'phono', lv: 1, n: 1 }); rewards.push({ type: 'item', id: 'straw', lv: 1, n: 1 }); }
           if (B.mapIdx === 44) { for (let l = 1; l <= 3; l++) { rewards.push({ type: 'item', id: 'phono', lv: l, n: 1 }); rewards.push({ type: 'item', id: 'straw', lv: l, n: 1 }); } }
           if (B.mapIdx % 4 === 0) rewards.push({ type: 'item', id: 'lollipop', n: 2 });
-          // 键是 maps 下标（0 起），要和 camp.js 里狼卡的「获取方式」一致：菲洛克村 / 拉帕斯村 / 拉卡维村 / 赤火地带 / 虎克工厂
-          const cards = { 5: 'tufeil', 8: 'renzhel', 13: 'hushil', 20: 'jiangshil', 26: 'tanhuangl', 34: 'xuel_B' };
-          if (cards[B.mapIdx]) rewards.push({ type: 'wolfShard', id: cards[B.mapIdx], n: 8 });
+          if (card) rewards.push({ type: 'wolfShard', id: card, n: 8 });
         } else {
           if (B.rng.next() < 0.35) rewards.push({ type: 'gem', c: B.rng.int(0, 5), t: Math.max(1, tier - 1), n: 1 });
           if (B.rng.next() < 0.25) rewards.push({ type: 'points', n: 1 });
+          // 首通只给 8 片、要 10 片才成卡：以前再通关也不掉，雪狼这些就永远差 2 片。现在没拥有前每次通关再给 2 片
+          if (card && !owned(card)) rewards.push({ type: 'wolfShard', id: card, n: 2 });
         }
+        // 第四大陆（防线要塞）的图：每次通关都有几率掉天使奶妈碎片
+        if (D.maps[B.mapIdx].ch === 4 && !owned('tsnm') && B.rng.next() < 0.35) rewards.push({ type: 'wolfShard', id: 'tsnm', n: 1 + (B.rng.next() < 0.4 ? 1 : 0) });
         for (const l of rewards) G.giveLoot(l);
         out.lootList = rewards;
         G.taskProgress('clear', 1);
@@ -6986,6 +7365,9 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
   add('mine', '矿工', '完成挖矿 {n} 次', s => s.stats.mineRuns, [1, 10, 40, 150], i => [{ type: 'silver', n: [1500, 6000, 25000, 100000][i] }]);
   add('whack', '敲狼达人', '敲打间谍狼 {n} 次', s => s.stats.whacks, [30, 300, 2000, 10000], i => [{ type: 'silver', n: [1500, 8000, 40000, 200000][i] }, { type: 'points', n: [1, 2, 4, 8][i] }]);
   add('rich', '大富翁', '累计赚取银币 {n}', s => s.stats.silverEarned, [50000, 1000000, 30000000, 1000000000], i => [{ type: 'points', n: [2, 5, 10, 20][i] }, { type: 'item', id: 'straw', lv: Math.min(3, i + 1), n: 1 }]);
+  // 全图制霸：通关全部地图（冒牌丘比特狼卡）。单独一档，名字不带「初级」
+  A.push({ id: 'allclear_0', group: 'allclear', name: '全图制霸', desc: '通关全部 ' + SV.D.maps.length + ' 张地图', get: s => Object.keys(s.maps).filter(k => s.maps[k].clears > 0).length, goal: SV.D.maps.length,
+    rw: [{ type: 'wolfShard', id: 'daomu7', n: 10 }, { type: 'points', n: 20 }] });
   G.ACH = A;
   G._checkAch = function () {
     const s = G.save;
@@ -7101,7 +7483,12 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     { id: 'silver', name: '银币袋', desc: '20,000 银币', price: { points: 10 }, give: () => [{ type: 'silver', n: 20000 }] },
     { id: 'card_daomu3', name: '狼卡：盗墓老三', desc: '战斗力极高的狼卡（竞技场）', price: { points: 145 }, once: true, give: () => [{ type: 'wolfShard', id: 'daomu3', n: 10 }] },
     { id: 'card_fzswr', name: '狼卡：飞贼沙维尔', desc: '会飞的偷家好手', price: { points: 210 }, once: true, give: () => [{ type: 'wolfShard', id: 'fzswr', n: 10 }] },
-    { id: 'card_yangpi', name: '狼卡：羊皮狼', desc: '披着羊皮的狼，肉盾', price: { points: 90 }, once: true, give: () => [{ type: 'wolfShard', id: 'yangpil_A', n: 10 }] }
+    { id: 'card_yangpi', name: '狼卡：羊皮狼', desc: '披着羊皮的狼，肉盾', price: { points: 90 }, once: true, give: () => [{ type: 'wolfShard', id: 'yangpil_A', n: 10 }] },
+    { id: 'card_amstl', name: '狼卡：阿姆斯特狼', desc: '会闪烁、能重生的飞行狼（限购一个）', price: { points: 180 }, once: true, give: () => [{ type: 'wolfShard', id: 'amstl_B', n: 10 }] },
+    { id: 'wshard', name: '狼卡碎片包', desc: '随机一种还没拥有的狼卡碎片 ×3（全有了换 2 万银币）', price: { points: 20 }, give: () => { const id = G.randomMissingCard(); return id ? [{ type: 'wolfShard', id, n: 3 }] : [{ type: 'silver', n: 20000 }]; } },
+    { id: 'wolffood', name: '狼粮', desc: '上场的狼每只 +300 狼卡经验', price: { silver: 6000 }, give: () => [{ type: 'wolfExp', n: 300 }] },
+    { id: 'gem5', name: '强化宝石', desc: '随机颜色的强化宝石 ×1（最高品质）', price: { points: 90 }, give: () => [{ type: 'gem', c: SV.rand.int(0, 5), t: 5, n: 1 }] },
+    { id: 'bag', name: '大宝袋', desc: '打开得到一颗黑色强化宝石', price: { points: 110 }, give: () => [{ type: 'bag', n: 1 }] }
   ];
   G.canBuy = function (it) {
     const s = G.save;
@@ -7141,11 +7528,25 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     { id: 'xuel_B', base: 230, spdK: 1.2, nat: { sprint: 1 }, desc: '雪狼：0 氪最强狼卡之一。', get: '通关生命森林之前的隐藏奖励' },
     { id: 'yangpil_A', base: 240, spdK: 1.05, nat: { armor: 2 }, desc: '羊皮狼：披着羊皮的重装肉盾。', get: '商店 90 积分' },
     { id: 'daomu6', base: 250, spdK: 0.95, nat: {}, fly: true, desc: '天空萝莉：空狼中的萝莉，容易偷家。', get: '竞技场翻牌' },
-    { id: 'liyuqil', base: 130, spdK: 0.9, nat: {}, fly: true, desc: '鲤鱼旗狼：可爱的飞行狼。', get: '竞技场翻牌' }
+    { id: 'liyuqil', base: 130, spdK: 0.9, nat: {}, fly: true, desc: '鲤鱼旗狼：可爱的飞行狼。', get: '竞技场翻牌' },
+    // 全图通关之后的盼头：这几张卡从噩梦、第四大陆、竞技场、成就和商店里拿
+    { id: 'yll_B', base: 220, spdK: 1.15, nat: { sprint: 1, armor: 1 }, desc: '杨六狼：羊村的老对手，跑得快、皮又厚。', get: '噩梦模式宝箱（每个宝箱都有几率掉碎片）' },
+    { id: 'amstl_B', base: 230, spdK: 1.0, nat: { blink: 1, revive: 1 }, fly: true, desc: '阿姆斯特狼：会闪烁、倒下还能爬起来的飞行狼。', get: '商店 180 积分（限购一个）' },
+    { id: 'tsnm', base: 260, spdK: 0.9, nat: { heal: 1 }, fly: true, desc: '天使奶妈：空中群疗，狼队的保命符。', get: '第四大陆的地图每次通关都有几率掉碎片' },
+    { id: 'daomu4', base: 270, spdK: 1.05, nat: { divide: 1 }, desc: '忍者红太狼：分身满天飞，免疫闪电。', get: '竞技场翻牌 / 竞技场每 3 连胜', immune: { light: 1 } },
+    { id: 'daomu7', base: 290, spdK: 1.0, nat: { shield: 1 }, fly: true, desc: '冒牌丘比特：顶着护盾俯冲的空中狼王。', get: '成就「全图制霸」：通关全部地图' },
+    { id: 'jslw', base: 340, spdK: 0.8, nat: { revive: 1, blink: 1 }, desc: '僵尸狼王：死了还会再爬起来的狼王。', get: '噩梦模式坚持到第 70 波以上的宝箱' }
   ];
   const CARD = {}; SV.CARDS.forEach(c => CARD[c.id] = c);
   SV.CARD = CARD;
   G.SHARDS_NEED = 10;
+  G.TEAM_MAX = 7;            // 上场狼数：原作是 7 只（以前只给 3 只）
+  G.ARENA_FIGHTS = 10;       // 每天竞技场次数（以前 5 次）
+  // 还没拥有的狼卡里随机挑一张（商店的狼卡碎片包用；全有了返回 null）
+  G.randomMissingCard = function (rng) {
+    const miss = SV.CARDS.filter(c => c.id !== 'al_B' && !G.wolfOwned(c.id)).map(c => c.id);
+    return miss.length ? (rng || SV.rand).pick(miss) : null;
+  };
 
   /* ---------- 技能 ---------- */
   SV.WSKILLS = {
@@ -7200,7 +7601,10 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     for (const id in w.shards) if (w.shards[id] >= G.SHARDS_NEED && !w.owned[id] && CARD[id]) { w.owned[id] = { lv: 1, exp: 0, sk: [] }; w.shards[id] -= G.SHARDS_NEED; G.emit('wolfUnlocked', id); }
   };
   const _give = G.giveLoot;
-  G.giveLoot = function (l, q) { _give(l, q); if (l.type === 'wolfShard') G.tryUnlockWolves(); };
+  G.giveLoot = function (l, q) {
+    if (l.type === 'wolfExp') { G.save.wolves.team.forEach(id => G.addWolfExp(id, l.n)); return; }   // 狼粮：上场的狼每只都加
+    _give(l, q); if (l.type === 'wolfShard') G.tryUnlockWolves();
+  };
   G.learnSkill = function (id, slot, skill, lv) {
     const rec = G.wolfOwned(id); if (!rec) return false;
     const cur = rec.sk[slot];
@@ -7359,7 +7763,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     pool.push({ type: 'gem', c: rng.int(0, 5), t: Math.min(4, 1 + Math.floor(s.level / 25)), n: 1 + (rng.chance(0.3) ? 1 : 0) });
     pool.push({ type: 'points', n: 1 + rng.int(0, 2) });
     pool.push({ type: 'item', id: 'lollipop', n: 1 });
-    pool.push({ type: 'wolfShard', id: rng.pick(['daomu6', 'liyuqil', 'daomu3', 'tufeil']), n: rng.int(1, 3) });
+    pool.push({ type: 'wolfShard', id: rng.pick(['daomu6', 'liyuqil', 'daomu3', 'tufeil', 'daomu4']), n: rng.int(1, 3) });
     pool.push({ type: 'gem', c: rng.int(0, 5), t: 1, n: 3 });
     out.cards = [rng.pick(pool), rng.pick(pool), rng.pick(pool)];
     out.pick = rng.int(0, 2);
@@ -7462,12 +7866,14 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
   };
 
   /* ---------- 提示 ---------- */
-  UI.toast = function (msg, kind) {
+  // onTap：给了就可以点（比如「成就达成」点一下直接打开成就页），停留时间也长一点
+  UI.toast = function (msg, kind, onTap) {
     const root = document.getElementById('toast-root');
-    const el = h('div', { class: 'toast ' + (kind || ''), text: msg });
+    const el = h('div', { class: 'toast ' + (kind || '') + (onTap ? ' tap' : ''), text: msg });
+    if (onTap) el.addEventListener('click', () => { el.remove(); onTap(); });
     root.appendChild(el);
     while (root.children.length > 4) root.removeChild(root.firstChild);
-    setTimeout(() => el.remove(), 2500);
+    setTimeout(() => el.remove(), onTap ? 4000 : 2500);
     if (kind === 'err') SV.Audio.play('error');
   };
   UI.banner = function (text, sub, cls) {
@@ -7675,16 +8081,17 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     E.tabs = h('div', { class: 'tabs' });
     ['build:建造', 'info:详情', 'wave:波次'].forEach(x => { const [k, n] = x.split(':'); const t = h('div', { class: 't', text: n, onclick: () => { Audio.play('click'); BU.setTab(k); } }); t.dataset.k = k; E.tabs.appendChild(t); });
     E.pane = h('div', { class: 'bpane scroll' });
-    E.side.appendChild(E.tabs); E.side.appendChild(E.pane);
+    // 开战按钮放在侧栏底部：以前是个大按钮压在地图正中，挡着那几格没法点着造塔
+    E.start = h('button', { class: 'btn lg green startbtn', text: '⚔ 开始迎战！', onclick: () => { Audio.play('click'); BU.start(); } });
+    E.side.appendChild(E.tabs); E.side.appendChild(E.pane); E.side.appendChild(E.start);
     // 波次条
     E.wavebar = h('div', { class: 'wavebar' });
-    E.start = h('button', { class: 'btn xl green startbtn', text: '⚔ 开始迎战！', onclick: () => { Audio.play('click'); BU.start(); } });
     E.call = h('button', { class: 'btn sm blue', style: { position: 'absolute', left: '8px', bottom: '40px', zIndex: 3 }, text: '⏭ 立即召唤下一波', onclick: () => { Audio.play('click'); if (!B.over && B.started) { B.callWave(); } } });
     E.lure = h('button', { class: 'btn sm purple', style: { position: 'absolute', left: '190px', bottom: '40px', zIndex: 3 }, text: '🐺 引狼', title: '额外引来一批狼（不影响进度，银币经验减半）', onclick: () => { Audio.play('click'); if (!B.lure()) UI.toast('引狼次数已用完', 'err'); BU.refreshTop(); } });
     E.layout = h('button', { class: 'btn sm gray', style: { position: 'absolute', left: '8px', bottom: '40px', zIndex: 3 }, text: '📋 载入上次布阵', onclick: () => { Audio.play('click'); BU.loadLayout(); } });
     E.hint = h('div', { class: 'hintbar', text: '' });
     E.tip = h('div', { style: { position: 'absolute', display: 'none', zIndex: 8, pointerEvents: 'none', padding: '6px 10px', borderRadius: '10px', background: 'rgba(30,18,8,.92)', color: '#ffe9b5', fontSize: '12px', lineHeight: 1.5, maxWidth: '240px', border: '2px solid #ffd23f', whiteSpace: 'pre-line' } });
-    root.append(top, E.side, E.wavebar, E.start, E.call, E.lure, E.layout, E.hint, E.tip);
+    root.append(top, E.side, E.wavebar, E.call, E.lure, E.layout, E.hint, E.tip);
     BU.bindCanvas();
     BU.renderPane();
   };
@@ -7695,7 +8102,15 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     const pos = e => { const p = R.clientToLogical(e.clientX, e.clientY); return p; };
     cv.addEventListener('mousemove', e => { if (UI.screen !== 'battle') return; BU.onMove(pos(e), e); });
     cv.addEventListener('mousedown', e => { if (UI.screen !== 'battle') return; e.preventDefault(); if (e.button === 0) { BU.mouseDown = true; BU.onClick(pos(e), e); } else if (e.button === 2) { BU.cancel(); } });
-    addEventListener('mouseup', () => { BU.mouseDown = false; BU.lastPaint = -1; });
+    const lift = () => { BU.mouseDown = false; BU.lastPaint = -1; };
+    addEventListener('mouseup', lift);
+    // 触屏：按下 = 左键按下，按住拖动连续造墙（手指一动浏览器就不补发鼠标事件了，只能自己接）；
+    // preventDefault 让浏览器也不再为这次点击补发鼠标事件，免得处理两遍。第二根手指按下就结束拖动
+    const tpos = e => pos(e.changedTouches[0]);
+    cv.addEventListener('touchstart', e => { if (UI.screen !== 'battle') return; e.preventDefault(); if (e.touches.length > 1) { lift(); return; } const p = tpos(e); BU.onMove(p, e); BU.mouseDown = true; BU.onClick(p, e); }, { passive: false });
+    cv.addEventListener('touchmove', e => { if (UI.screen !== 'battle' || !BU.mouseDown) return; e.preventDefault(); BU.onMove(tpos(e), e); }, { passive: false });
+    cv.addEventListener('touchend', lift);
+    cv.addEventListener('touchcancel', lift);
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('mouseleave', () => { BU.hover = null; BU.hoverWolf = null; if (BU.el && BU.el.tip) BU.el.tip.style.display = 'none'; });
     addEventListener('keydown', e => { if (UI.screen !== 'battle' || UI.modals.length) return; if (e.target && /INPUT|TEXTAREA/.test(e.target.tagName)) return; BU.onKey(e); });
@@ -7751,7 +8166,8 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     } else tip.style.display = 'none';
     if (BU.mouseDown && BU.place && BU.place.kind === 'wall' && c.ok) {
       const key = c.y * 100 + c.x;
-      if (key !== BU.lastPaint) { BU.lastPaint = key; BU.tryPlace(c); }
+      // 拖过已占用 / 不能建的格子静默跳过：按下那格刚造好墙，手一抖就会再“造”一次，以前会连刷「格子已被占用」
+      if (key !== BU.lastPaint) { BU.lastPaint = key; if (B.cellFree(c.x, c.y)) BU.tryPlace(c); }
     }
   };
 
@@ -8266,7 +8682,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
   /* ---------- 新手引导 ---------- */
   const TUT = [
     { at: 'start', text: '欢迎来到羊村，村长！\n狼从左边的洞穴出来，要冲进右边的羊村。\n先点击右侧的【哨塔】，再点击地图上的空地建造，拦下它们！', pos: { left: 600, top: 90 }, arrow: 'r', wait: 'built' },
-    { at: 'built', text: '很好！塔可以直接建成高等级，等级越高越强、也越贵。\n再多造几座，然后点击中间的【开始迎战】！', pos: { left: 300, top: 400 }, arrow: 't', wait: 'wave' },
+    { at: 'built', text: '很好！塔可以直接建成高等级，等级越高越强、也越贵。\n再多造几座，然后点击右下角的【开始迎战】！', pos: { left: 610, top: 590 }, arrow: 'r', wait: 'wave' },
     { at: 'wave', text: '狼来了！它们沿最短路走。\n用右侧的【墙】或「智能绕路」让狼多绕路，就能多挨几炮！\n点击塔可以升级、镶嵌宝石。', pos: { left: 600, top: 300 }, arrow: 'r', wait: 'done' }
   ];
   BU.tutorial = function (i) {
@@ -8346,6 +8762,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
         h('button', { class: 'btn sm orange', text: '🎁', title: '兑换码', onclick: () => { Audio.play('click'); UI.Panels.redeem(); } }),
         h('button', { class: 'btn sm blue', text: '❓', title: '玩法说明', onclick: () => { Audio.play('click'); UI.Panels.help(); } }),
         h('button', { class: 'btn sm green', text: '⛶', title: '全屏', onclick: () => { Audio.play('click'); UI.toggleFullscreen(); } }),
+        UI.hooks.hubButtons ? UI.hooks.hubButtons() : null,          // 外壳加的按钮（安卓 App 的「看广告领奖励」，见 android/app.js）
         h('button', { class: 'btn sm gray', text: '⚙', title: '设置', onclick: () => { Audio.play('click'); UI.Panels.settings(); } }))
     }));
     // 有原作羊村插画时用插画上的坐标（见 js/art_scene_pack.js），否则用程序化场景的坐标。
@@ -8375,7 +8792,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     if (id === 'board') { const n = G.taskPending() + G.achPending(); return n || null; }
     if (id === 'mine') return G.save.mine && G.mineLeft() <= 0 ? '!' : null;
     if (id === 'inn') return G.whackLeft() > 0 ? '敲' : null;
-    if (id === 'arena') { const s = G.save; return s.level >= 8 && s.arena.fights < 5 ? 5 - s.arena.fights : null; }
+    if (id === 'arena') { const s = G.save; return s.level >= 8 && s.arena.fights < G.ARENA_FIGHTS ? G.ARENA_FIGHTS - s.arena.fights : null; }
     return null;
   };
 
@@ -8878,6 +9295,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
       h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'bold', style: { width: '80px' }, text: '难度' }), ...G.DIFF.map((d, i) => h('button', { class: 'btn sm ' + ((s.diff != null ? s.diff : 1) === i ? 'orange' : 'gray'), title: d.d, text: d.n, onclick: e => { s.diff = i; G.persist(true); e.target.parentElement.querySelectorAll('.btn').forEach((b, j) => { b.className = 'btn sm ' + (j === i ? 'orange' : 'gray'); }); } })), h('span', { class: 'small muted', text: '（下一局生效）' })),
       tog('显示伤害数字', 'dmg'), tog('显示狼的台词气泡', 'talk'), tog('默认显示网格', 'grid'), tog('默认显示走狼路线', 'path'), tog('自动开怪（下一波自动到来）', 'autoWave'), tog('显示教学提示', 'tips'),
       h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { class: 'bold', style: { width: '80px' }, text: '兑换码' }), h('button', { class: 'btn sm orange', text: '🎁 输入兑换码', onclick: () => { click(); P.redeem(); } })),
+      UI.hooks.settingsRows ? UI.hooks.settingsRows() : null,       // 外壳加的设置项（安卓 App 的广告隐私选项）
       h('div', { class: 'hr' }),
       h('div', { class: 'bold', text: '存档管理' }), code,
       h('div', { class: 'row', style: { marginTop: '6px' } },
@@ -8972,8 +9390,11 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
     const s = G.save; let m;
     // 商店条目的图标：宝石/羊/留声机/棒棒糖/银币/炸弹各走各的，最后才当狼卡
     const shopIcon = (it) => {
-      if (it.id.startsWith('shard') || it.id === 'crystal' || it.id === 'gem3' || it.id === 'essence')
-        return UI.gemImg(it.pick ? 1 : 3, it.id === 'crystal' ? 2 : it.id === 'gem3' ? 3 : it.id === 'essence' ? 4 : 1, 40);
+      if (it.id.startsWith('shard') || it.id === 'crystal' || it.id === 'gem3' || it.id === 'essence' || it.id === 'gem5')
+        return UI.gemImg(it.pick ? 1 : 3, it.id === 'crystal' ? 2 : it.id === 'gem3' ? 3 : it.id === 'essence' ? 4 : it.id === 'gem5' ? 5 : 1, 40);
+      if (it.id === 'bag') return UI.gemImg(5, 5, 40);
+      if (it.id === 'wshard') return h('div', { style: { fontSize: '34px' }, text: '🐺' });
+      if (it.id === 'wolffood') return h('div', { style: { fontSize: '34px' }, text: '🍖' });
       if (it.id.startsWith('straw')) return h('div', { style: { fontSize: '34px' }, text: '🐑' });
       if (it.id.startsWith('phono')) return h('div', { style: { fontSize: '34px' }, text: '📻' });
       if (it.id === 'lolli') return UI.candyImg();
@@ -9040,38 +9461,40 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
   };
 
   /* ================= 任务 & 成就 ================= */
-  P.tasks = function () {
+  P.tasks = function (startTab) {
     const s = G.save; G.dailyReset();
+    // 每张卡片单独兜底：哪一条数据坏了只坏那一条，整个布告栏照样打得开（以前一条出错整页打不开）
+    const safe = (what, fn) => { try { return fn(); } catch (e) { console.error('[布告栏]', what, e); return h('div', { class: 'card small muted', text: what + ' 显示出错：' + e.message }); } };
     const render = (tab, redraw) => {
       if (tab === 'daily') {
         const list = h('div', { class: 'col', style: { width: '720px' } });
-        s.daily.tasks.forEach(t => {
+        s.daily.tasks.forEach(t => list.appendChild(safe('每日任务 ' + t.id, () => {
           const inf = G.taskInfo(t), done = t.prog >= inf.need;
-          list.appendChild(h('div', { class: 'card row', style: { opacity: t.claimed ? 0.55 : 1 } },
+          return h('div', { class: 'card row', style: { opacity: t.claimed ? 0.55 : 1 } },
             h('div', { style: { fontSize: '30px', width: '40px', textAlign: 'center' }, text: { kill: '🐺', clear: '🏆', build: '🔨', fuse: '💎', mine: '⛏', arena: '⚔', whack: '🔨' }[t.id] }),
             h('div', { class: 'grow' }, h('b', { text: inf.def.name + '（' + Math.min(t.prog, inf.need) + '/' + inf.need + inf.def.unit + '）' }), h('div', { class: 'bar', style: { marginTop: '3px' } }, h('i', { style: { width: Math.min(100, t.prog / inf.need * 100) + '%' } }))),
             h('div', { class: 'row', style: { gap: '3px' } }, inf.rewards.map(UI.lootChip)),
-            h('button', { class: 'btn sm ' + (t.claimed ? 'gray' : done ? 'green' : 'gray'), text: t.claimed ? '已领取' : done ? '领取' : '未完成', onclick: () => { const r = G.claimTask(t); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } })));
-        });
+            h('button', { class: 'btn sm ' + (t.claimed ? 'gray' : done ? 'green' : 'gray'), text: t.claimed ? '已领取' : done ? '领取' : '未完成', onclick: () => { const r = G.claimTask(t); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } }));
+        })));
         return h('div', null, h('div', { class: 'small muted', style: { marginBottom: '6px' }, text: '每日任务每天 0 点刷新。' }), list);
       }
       const list = h('div', { class: 'grid', style: { gridTemplateColumns: '1fr 1fr', width: '860px' } });
       const groups = {};
       G.ACH.forEach(a => { (groups[a.group] = groups[a.group] || []).push(a); });
       // 每组显示当前进行中的一条
-      Object.keys(groups).forEach(g => {
+      Object.keys(groups).forEach(g => list.appendChild(safe('成就 ' + g, () => {
         const arr = groups[g];
         let cur = arr.find(a => { const r = s.ach[a.id]; return !r || !r.claimed; }) || arr[arr.length - 1];
         const rec = s.ach[cur.id] || {}; const v = Math.min(cur.goal, cur.get(s));
         const claimable = rec.done && !rec.claimed;
-        list.appendChild(h('div', { class: 'card row' },
+        return h('div', { class: 'card row' },
           h('div', { style: { fontSize: '28px' }, text: rec.claimed && cur === arr[arr.length - 1] ? '🏅' : '🏆' }),
           h('div', { class: 'grow' }, h('b', { text: cur.name }), h('div', { class: 'small muted', text: cur.desc }), h('div', { class: 'bar', style: { marginTop: '3px' } }, h('i', { style: { width: (v / cur.goal * 100) + '%' } }), h('span', { text: SV.fmt(v) + '/' + SV.fmt(cur.goal) }))),
-          h('div', { class: 'col', style: { gap: '2px', alignItems: 'flex-end' } }, h('div', { class: 'row', style: { gap: '2px' } }, cur.rw.map(UI.lootChip)), h('button', { class: 'btn xs ' + (claimable ? 'green' : 'gray'), text: rec.claimed ? '已领取' : claimable ? '领取' : '进行中', onclick: () => { const r = G.claimAch(cur); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } }))));
-      });
+          h('div', { class: 'col', style: { gap: '2px', alignItems: 'flex-end' } }, h('div', { class: 'row', style: { gap: '2px' } }, cur.rw.map(UI.lootChip)), h('button', { class: 'btn xs ' + (claimable ? 'green' : 'gray'), text: rec.claimed ? '已领取' : claimable ? '领取' : '进行中', onclick: () => { const r = G.claimAch(cur); if (r) { Audio.play('chest'); UI.refreshRes(); redraw(); } } })));
+      })));
       return list;
     };
-    UI.modal({ title: '📋 布告栏', body: tabsView([['daily', '每日任务', () => G.taskPending() || ''], ['ach', '成就', () => G.achPending() || '']], 'daily', render), width: 920, onClose: () => { G.persist(true); if (UI.screen === 'hub') UI.Menu.toHub(); } });
+    UI.modal({ title: '📋 布告栏', body: tabsView([['daily', '每日任务', () => G.taskPending() || ''], ['ach', '成就', () => G.achPending() || '']], startTab || 'daily', (tab, redraw) => safe('布告栏', () => render(tab, redraw))), width: 920, onClose: () => { G.persist(true); if (UI.screen === 'hub') UI.Menu.toHub(); } });
   };
 
   /* ================= 好友 / 苦工 / 敲狼 ================= */
@@ -9249,7 +9672,7 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
         right.append(h('div', { class: 'card' },
           h('div', { class: 'row' }, UI.wolfImg(sel, 80), h('div', { class: 'grow' }, h('b', { style: { fontSize: '20px' }, text: def.n }), c.fly ? h('span', { class: 'tag b', style: { marginLeft: '6px' }, text: '飞行' }) : null, h('div', { class: 'small muted', text: c.desc }),
             h('div', { class: 'bar exp', style: { marginTop: '4px' } }, h('i', { style: { width: (rec.lv >= G.WOLF_MAX ? 100 : rec.exp / need * 100) + '%' } }), h('span', { text: 'Lv.' + rec.lv + (rec.lv >= G.WOLF_MAX ? ' MAX' : '  ' + rec.exp + '/' + need) }))),
-            h('button', { class: 'btn ' + (inTeam ? 'red' : 'green'), text: inTeam ? '下场' : '上场', onclick: () => { click(); const t = s.wolves.team; if (inTeam) { if (t.length <= 1) { UI.toast('至少保留一只狼', 'err'); return; } t.splice(t.indexOf(sel), 1); } else { if (t.length >= 3) { UI.toast('最多 3 只狼上场', 'err'); return; } t.push(sel); } G.persist(true); draw(); } })),
+            h('button', { class: 'btn ' + (inTeam ? 'red' : 'green'), text: inTeam ? '下场' : '上场', onclick: () => { click(); const t = s.wolves.team; if (inTeam) { if (t.length <= 1) { UI.toast('至少保留一只狼', 'err'); return; } t.splice(t.indexOf(sel), 1); } else { if (t.length >= G.TEAM_MAX) { UI.toast('最多 ' + G.TEAM_MAX + ' 只狼上场', 'err'); return; } t.push(sel); } G.persist(true); draw(); } })),
           h('div', { class: 'row', style: { marginTop: '8px', gap: '20px' } }, h('div', { class: 'stat grow' }, h('span', { text: '生命' }), h('b', { text: SV.fmt(st.hp) })), h('div', { class: 'stat grow' }, h('span', { text: '战斗力' }), h('b', { text: SV.fmt(st.power) })), h('div', { class: 'stat grow' }, h('span', { text: '移速' }), h('b', { text: st.def.speed.toFixed(2) }))),
           h('div', { class: 'row', style: { marginTop: '6px' } }, h('button', { class: 'btn sm orange', text: '🥩 训练 🪙' + SV.fmt(400 + rec.lv * 120) + ' (+经验)', onclick: () => { const cost = 400 + rec.lv * 120; if (s.silver < cost) { UI.toast('银币不足', 'err'); return; } s.silver -= cost; const up = G.addWolfExp(sel, 30 + rec.lv * 6); Audio.play(up ? 'level' : 'click'); G.persist(true); UI.refreshRes(); draw(); } }))));
         // 技能槽
@@ -9282,18 +9705,22 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
 
   /* ================= 竞技场大厅 ================= */
   Arena.open = function () {
-    const s = G.save; const maxFights = 5;
+    const s = G.save; const maxFights = G.ARENA_FIGHTS;
     let m;
     const draw = () => {
       const opps = SV.ArenaLogic.opponents();
       const team = s.wolves.team;
       const my = G.teamPower();
-      const teamRow = h('div', { class: 'row card', style: { marginBottom: '10px', gap: '10px' } },
+      const teamRow = h('div', { class: 'row card', style: { marginBottom: '10px', gap: '10px', flexWrap: 'wrap' } },
         h('div', { class: 'bold', text: '我的狼队' }),
         ...team.map(id => h('div', { class: 'row', style: { gap: '4px' } }, UI.wolfImg(id, 44), h('div', { class: 'small' }, h('b', { text: SV.wolfDef(id).n }), h('div', { class: 'muted', text: 'Lv.' + G.wolfOwned(id).lv })))),
         h('div', { class: 'grow' }), h('div', { class: 'small' }, '战斗力 ', h('b', { style: { color: '#b06a12', fontSize: '18px' }, text: SV.fmt(my) })),
         h('button', { class: 'btn sm blue', text: '⛺ 训练营', onclick: () => { click(); P.camp(); } }));
-      const stat = h('div', { class: 'row', style: { marginBottom: '8px', gap: '20px' } }, h('span', { class: 'chip', text: '🏅 积分 ' + s.arena.score }), h('span', { class: 'chip', text: '胜 ' + s.arena.wins + ' / 负 ' + s.arena.losses }), h('span', { class: 'chip', text: '🔥 连胜 ' + s.arena.streak }), h('span', { class: 'chip', text: '今日挑战 ' + s.arena.fights + '/' + maxFights }), h('button', { class: 'btn xs gray', text: '🔄 刷新对手 🪙' + SV.fmt(1000 + s.level * 100), onclick: () => { const c = 1000 + s.level * 100; if (s.silver < c) { UI.toast('银币不足', 'err'); return; } s.silver -= c; SV.ArenaLogic.gen(); UI.refreshRes(); draw(); } }));
+      const stat = h('div', { class: 'row', style: { marginBottom: '8px', gap: '20px' } }, h('span', { class: 'chip', text: '🏅 积分 ' + s.arena.score }), h('span', { class: 'chip', text: '胜 ' + s.arena.wins + ' / 负 ' + s.arena.losses }), h('span', { class: 'chip', text: '🔥 连胜 ' + s.arena.streak }), h('span', { class: 'chip', text: '今日挑战 ' + s.arena.fights + '/' + maxFights }), (function () {
+        // 刷新对手：平时花银币；四个都打败了还有次数，就免费换一批
+        const free = opps.every(o => o.done) && s.arena.fights < maxFights, c = free ? 0 : 1000 + s.level * 100;
+        return h('button', { class: 'btn xs ' + (free ? 'orange' : 'gray'), text: free ? '🔄 免费换一批对手' : '🔄 刷新对手 🪙' + SV.fmt(c), onclick: () => { if (s.silver < c) { UI.toast('银币不足', 'err'); return; } click(); s.silver -= c; SV.ArenaLogic.gen(); UI.refreshRes(); draw(); } });
+      })());
       const grid = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(4,1fr)', gap: '10px' } });
       opps.forEach(o => {
         const out = SV.ArenaLogic.reward(o, true);
@@ -9375,6 +9802,8 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
       // 结算
       s.arena.fights++;
       if (win) { s.arena.wins++; s.arena.streak++; s.arena.score += 25 + Math.min(20, s.arena.streak * 2); opp.done = true; s.stats.arenaWins++; }
+      // 每 3 连胜：忍者红太狼碎片
+      if (win && s.arena.streak % 3 === 0 && !G.wolfOwned('daomu4')) { G.giveLoot({ type: 'wolfShard', id: 'daomu4', n: 2 }); UI.toast('🔥 ' + s.arena.streak + ' 连胜！忍者红太狼碎片 ×2', 'good'); }
       else { s.arena.losses++; s.arena.streak = 0; s.arena.score = Math.max(0, s.arena.score - 10); }
       G.addSilver(out.silver); const up = G.addExp(out.exp); G.addPoints(out.points);
       let wolfUp = 0; team.forEach(id => wolfUp += G.addWolfExp(id, out.wolfExp));
@@ -9565,7 +9994,9 @@ window.SVA_LORE = {"wolves":{"僵尸狼":{"d":"我们是僵尸，我们会重生
       UI.start();
       UI.Battle.frameHook = UI.hooks.battleFrame;
       setProg(80, tips[2]);
-      G.on('achieved', a => UI.toast('🏆 成就达成：' + a.name, 'good'));
+      // 点一下提示直接打开布告栏的成就页（战斗里不打断，只提示）
+      G.on('achieved', a => UI.toast('🏆 成就达成：' + a.name + (UI.screen === 'battle' ? '' : '（点我领取）'), 'good',
+        UI.screen === 'battle' ? null : () => { UI.closeAllModals(); UI.Panels.tasks('ach'); }));
       G.on('levelup', L => UI.toast('🎊 村长升级！Lv.' + L, 'good'));
       G.on('wolfUnlocked', id => UI.toast('🐺 解锁新狼卡：' + SV.wolfDef(id).n, 'good'));
       UI.Menu.toTitle();

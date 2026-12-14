@@ -91,12 +91,14 @@
   };
 
   /* ---------- 提示 ---------- */
-  UI.toast = function (msg, kind) {
+  // onTap：给了就可以点（比如「成就达成」点一下直接打开成就页），停留时间也长一点
+  UI.toast = function (msg, kind, onTap) {
     const root = document.getElementById('toast-root');
-    const el = h('div', { class: 'toast ' + (kind || ''), text: msg });
+    const el = h('div', { class: 'toast ' + (kind || '') + (onTap ? ' tap' : ''), text: msg });
+    if (onTap) el.addEventListener('click', () => { el.remove(); onTap(); });
     root.appendChild(el);
     while (root.children.length > 4) root.removeChild(root.firstChild);
-    setTimeout(() => el.remove(), 2500);
+    setTimeout(() => el.remove(), onTap ? 4000 : 2500);
     if (kind === 'err') SV.Audio.play('error');
   };
   UI.banner = function (text, sub, cls) {
