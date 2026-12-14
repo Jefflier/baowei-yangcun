@@ -16,12 +16,6 @@ final class Ads {
     void start(FrameLayout root) {
     }
 
-    void onForeground() {
-    }
-
-    void onBackground() {
-    }
-
     void destroy() {
     }
 }

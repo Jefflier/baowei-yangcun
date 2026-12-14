@@ -1,9 +1,10 @@
 package com.baoweiyangcun.huaijiu;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Google Play 版的广告（AdMob），只在 Gradle 的 play 版本里编译；侧载版用 android/sideload/ 里的空实现。
- * 两种：游玩前的开屏广告（下面「开屏广告」一节），和玩家自己点 📺 看的激励视频。
+ * 两种：装好后第一次游玩前的开屏广告（只放一次，下面「开屏广告」一节），和玩家自己点 📺 看的激励视频。
  * 网页通过 SVAds（下面带 @JavascriptInterface 的方法，跑在 WebView 的 JS 桥线程上）问有没有广告、要求播放，
  * 结果经 AdSink 回到 android/app.js 的 SVApp.onAd，由网页发奖励。
  * 流程：UMP 征求同意（欧盟 / 英国等地区要求，其它地区直接通过）→ 初始化 SDK → 预加载一条 → 播完再加载下一条。
@@ -47,30 +48,33 @@ final class Ads {
     private int failures;
     private boolean destroyed;
 
-    /* 开屏广告：冷启动时游戏上面先盖一层「广告加载中」，广告放完或者等不到就拿掉。
-       等不到（国内没开 VPN、手机没有谷歌服务、没填充）也只让玩家等几秒，不会玩不了 */
-    private static final long OPEN_TTL = 4 * 3600_000L;          // 开屏广告加载后 4 小时作废（AdMob 的规定）
+    /* 开屏广告：装好后只放一次。还没放过的话，启动时游戏上面先盖一层「广告加载中」，广告放完或者等不到就拿掉；
+       广告真的显示出来才记「放过了」，没加载出来（国内没开 VPN、手机没有谷歌服务、没填充）不算，下次启动再试。
+       等不到也只让玩家等几秒，不会玩不了 */
     private static final long OPEN_WAIT = 6_000L;                // 同意流程走完后最多再等 6 秒
     private static final long OPEN_WAIT_MAX = 15_000L;           // 不管卡在哪，盖层最多 15 秒
-    private static final long OPEN_AGAIN_AFTER = 30 * 60_000L;   // 切到后台超过 30 分钟再回来，再放一条
+    private static final String PREFS = "ads", OPEN_SHOWN = "openAdShown";
+    private final SharedPreferences prefs;
+    private boolean openPending;     // 还没放过开屏广告
     private AppOpenAd openAd;
-    private long openAdAt;
     private boolean openLoading;
     private View gate;               // 冷启动时盖在游戏上面的那层
     private boolean consentDone;     // 同意表单走完了（之前不放开屏广告，免得压在表单上）
-    private boolean fullScreen;      // 正在放全屏广告（开屏 / 激励）：这时切后台再回来不算「离开很久」
-    private long stoppedAt;
 
     Ads(Activity activity, AdSink sink) {
         this.activity = activity;
         this.sink = sink;
         consent = UserMessagingPlatform.getConsentInformation(activity);
+        prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** onCreate 里调：先盖上开屏广告的等待层，再更新同意状态，需要时弹同意表单；以前已经同意过的不用等这一步，直接初始化 */
+    /** onCreate 里调：还没放过开屏广告就先盖上等待层；再更新同意状态，需要时弹同意表单；以前已经同意过的不用等这一步，直接初始化 */
     void start(FrameLayout root) {
-        addGate(root);
-        main.postDelayed(this::dropGate, OPEN_WAIT_MAX);
+        openPending = !prefs.getBoolean(OPEN_SHOWN, false);
+        if (openPending) {
+            addGate(root);
+            main.postDelayed(this::dropGate, OPEN_WAIT_MAX);
+        }
         consent.requestConsentInfoUpdate(activity, new ConsentRequestParameters.Builder().build(),
                 () -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity, formError -> consentFinished()),
                 requestError -> consentFinished());   // 没网之类：沿用上次的同意结果
@@ -114,20 +118,14 @@ final class Ads {
         gate = null;
     }
 
-    private boolean openFresh() {
-        return openAd != null && SystemClock.elapsedRealtime() - openAdAt < OPEN_TTL;
-    }
-
     private void loadOpen() {
-        if (destroyed || openLoading || openFresh()) return;
-        openAd = null;
+        if (destroyed || !openPending || openLoading || openAd != null) return;
         openLoading = true;
         AppOpenAd.load(activity, BuildConfig.ADMOB_APPOPEN_ID, new AdRequest.Builder().build(), new AppOpenAd.AppOpenAdLoadCallback() {
             @Override
             public void onAdLoaded(AppOpenAd loaded) {
                 openLoading = false;
                 openAd = loaded;
-                openAdAt = SystemClock.elapsedRealtime();
                 showOpenAtStart();
             }
 
@@ -139,45 +137,29 @@ final class Ads {
         });
     }
 
-    // 冷启动：同意流程走完、广告也到了，而且还在等（没超时）就放
+    // 同意流程走完、广告也到了，而且还在等（没超时）就放；超时以后才到的不在游戏中途弹出来
     private void showOpenAtStart() {
-        if (gate != null && consentDone && openFresh()) showOpen();
-    }
-
-    private void showOpen() {
-        if (destroyed || fullScreen || !openFresh()) return;
+        if (destroyed || gate == null || !consentDone || openAd == null) return;
         final AppOpenAd showing = openAd;
         openAd = null;
-        fullScreen = true;
         showing.setFullScreenContentCallback(new FullScreenContentCallback() {
             @Override
+            public void onAdShowedFullScreenContent() {
+                openPending = false;                         // 真的显示出来了：以后再也不放
+                prefs.edit().putBoolean(OPEN_SHOWN, true).apply();
+            }
+
+            @Override
             public void onAdDismissedFullScreenContent() {
-                fullScreen = false;
                 dropGate();
-                loadOpen();                                  // 备好下一条（下次启动 / 长时间离开再回来用）
             }
 
             @Override
             public void onAdFailedToShowFullScreenContent(AdError error) {
-                fullScreen = false;
-                dropGate();
-                loadOpen();
+                dropGate();                                  // 没放出来不算，下次启动再试
             }
         });
         showing.show(activity);
-    }
-
-    /** onStart：在后台待了 30 分钟以上再回来，也先放一条开屏广告（自己放的激励视频切出去再回来不算） */
-    void onForeground() {
-        long away = stoppedAt > 0 ? SystemClock.elapsedRealtime() - stoppedAt : 0;
-        stoppedAt = 0;
-        if (gate != null || fullScreen || away < OPEN_AGAIN_AFTER || !initialized.get()) return;
-        if (openFresh()) showOpen(); else loadOpen();
-    }
-
-    /** onStop */
-    void onBackground() {
-        stoppedAt = fullScreen ? 0 : SystemClock.elapsedRealtime();
     }
 
     private void load() {
@@ -214,18 +196,15 @@ final class Ads {
         ad = null;
         main.post(() -> {
             final boolean[] earned = {false};
-            fullScreen = true;
             showing.setFullScreenContentCallback(new FullScreenContentCallback() {
                 @Override
                 public void onAdDismissedFullScreenContent() {
-                    fullScreen = false;
                     sink.send("closed", earned[0]);
                     load();
                 }
 
                 @Override
                 public void onAdFailedToShowFullScreenContent(AdError error) {
-                    fullScreen = false;
                     sink.send("failed", false);
                     load();
                 }

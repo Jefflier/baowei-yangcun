@@ -225,18 +225,6 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onStart() {
-        super.onStart();
-        if (ads != null) ads.onForeground();
-    }
-
-    @Override
-    protected void onStop() {
-        if (ads != null) ads.onBackground();
-        super.onStop();
-    }
-
-    @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
