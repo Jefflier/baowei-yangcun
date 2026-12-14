@@ -494,8 +494,16 @@
    *  防御塔（2.5D：顶面亮、正面暗；随等级出现旗帜/金边/光环等外观进阶）
    *  cx,cy = 格子中心；opts:{mini}
    * ============================================================ */
+  /* 塔的五档外观（原作 石 / 蓝 / 黄 / 红 / 金）：每升到上限的 20% 换一档，满级前 80% 就是金色。
+     以前是 30% / 55% / 80% / 100%，前三十级怎么升都长一个样，玩家以为升级没反应 */
+  function towerTier(b) {
+    const lf = b.lv / SV.D.towers[b.type].max;
+    return lf >= 0.8 ? 4 : lf >= 0.6 ? 3 : lf >= 0.4 ? 2 : lf >= 0.2 ? 1 : 0;
+  }
+  Art.towerTier = towerTier;
+  // 等级数字的颜色跟着外观档位走，满级是红色
   function lvColor(frac) {
-    return frac >= 1 ? '#ff4d4d' : frac >= 0.8 ? '#ffd23f' : frac >= 0.55 ? '#b78bff' : frac >= 0.3 ? '#dfe6ee' : '#d99a5b';
+    return frac >= 1 ? '#ff4d4d' : frac >= 0.8 ? '#ffd23f' : frac >= 0.6 ? '#ff9a6a' : frac >= 0.4 ? '#ffe680' : frac >= 0.2 ? '#8fd3ff' : '#e6dccb';
   }
   Art.lvColor = lvColor;
 
@@ -518,7 +526,7 @@
     const type = b.type, gem = b.gem, T = SV.D.towers[type];
     const aim = b.aim || 0, rec = (b.recoil || 0) > 0 ? b.recoil / 0.12 : 0;
     const gc = gem ? SV.GEM_COLORS[gem.c] : null, gh = gc ? (gem.c === 5 ? '#b38cff' : gc.hex) : null;
-    const lf = b.lv / T.max, tier = lf >= 1 ? 4 : lf >= 0.8 ? 3 : lf >= 0.55 ? 2 : lf >= 0.3 ? 1 : 0;
+    const lf = b.lv / T.max, tier = towerTier(b);
     const lw = Math.max(1.5, cs * 0.035);
     ctx.save();
     ctx.lineJoin = 'round'; ctx.lineCap = 'round';

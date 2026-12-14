@@ -210,13 +210,14 @@
       while (c >= 0 && guard++ < 400) { const n = B.field.nxt[c]; if (n < 0) break; ctx.lineTo(ox + (n % B.cols + 0.5) * cs, oy + ((n / B.cols | 0) + 0.5) * cs); c = n; if (B.map.type[c] === 5) { ctx.moveTo(ox + (c % B.cols + 0.5) * cs, oy + ((c / B.cols | 0) + 0.5) * cs); } }
       ctx.stroke();
     }
-    // 飞行路线
-    ctx.strokeStyle = 'rgba(120,200,255,0.6)';
+    // 飞行路线：每个出狼口画最可能的那一条（飞狼在最好的几条里随机挑，见 SV.airRoutes）
+    ctx.strokeStyle = 'rgba(120,200,255,0.75)';
     for (const s of B.map.spawns) {
-      let bg = -1, bd = Infinity; const sx = s % B.cols + 0.5, sy = (s / B.cols | 0) + 0.5;
-      for (const g of B.map.goals) { const gx = g % B.cols + 0.5, gy = (g / B.cols | 0) + 0.5, d = Math.hypot(gx - sx, gy - sy); if (d < bd) { bd = d; bg = g; } }
-      if (bg < 0) continue;
-      ctx.beginPath(); ctx.moveTo(ox + sx * cs, oy + sy * cs); ctx.lineTo(ox + (bg % B.cols + 0.5) * cs, oy + ((bg / B.cols | 0) + 0.5) * cs); ctx.stroke();
+      const r = B.airRoutesFrom && B.airRoutesFrom(s)[0];
+      if (!r) continue;
+      ctx.beginPath();
+      r.pts.forEach((p, k) => { const x = ox + p.x * cs, y = oy + p.y * cs; if (k === 0 || p.tp) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke();
     }
     ctx.setLineDash([]); ctx.restore();
   };

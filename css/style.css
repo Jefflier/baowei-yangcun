@@ -144,6 +144,7 @@ button { font-family: inherit; }
 #toast-root { position: absolute; left: 0; right: 0; top: 78px; pointer-events: none; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .toast { padding: 8px 20px; border-radius: 22px; background: rgba(40,24,10,.92); border: 3px solid #ffd23f; color: #fff3c4; font-weight: 800; font-size: 16px; animation: toast 2.4s forwards; box-shadow: 0 4px 10px rgba(0,0,0,.4); }
 .toast.err { border-color: #ff6a5a; color: #ffd0c8; } .toast.good { border-color: #7dff7d; color: #d8ffd0; }
+.toast.tap { pointer-events: auto; cursor: pointer; animation-duration: 4s; } .toast.tap::after { content: ' ›'; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(-14px); } 10% { opacity: 1; transform: none; } 82% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
 #banner-root { position: absolute; inset: 0; pointer-events: none; z-index: 40; }
 .banner { position: absolute; left: 0; right: 0; top: 220px; text-align: center; font-size: 68px; font-weight: 900; color: #fff; letter-spacing: 8px; -webkit-text-stroke: 6px #6a1a0a; paint-order: stroke fill; text-shadow: 0 8px 0 #6a1a0a; animation: banner 2.2s forwards; }
@@ -187,7 +188,8 @@ button { font-family: inherit; }
 .wbi { position: relative; width: 38px; height: 38px; border-radius: 8px; background: rgba(255,255,255,.18); }
 .wbi img { width: 100%; height: 100%; } .wbi b { position: absolute; right: -2px; bottom: -3px; font-size: 12px; background: var(--wood2); color: #fff; border-radius: 8px; padding: 0 4px; border: 1px solid #ffe9b5; }
 .wbi.boss { background: rgba(255,80,60,.35); box-shadow: 0 0 0 2px #ff5a3c; }
-.startbtn { position: absolute; left: 490px; top: 340px; transform: translate(-50%, -50%); z-index: 4; }
+.startbtn { flex: none; margin: 8px; letter-spacing: 3px; animation: startpulse 1.4s ease-in-out infinite; }
+@keyframes startpulse { 0%, 100% { filter: none; } 50% { filter: brightness(1.15) drop-shadow(0 0 6px #b8ff6a); } }
 .hintbar { position: absolute; left: 8px; bottom: 8px; z-index: 3; padding: 4px 12px; border-radius: 12px; background: rgba(40,26,14,.78); color: #ffe9b5; font-size: 12px; max-width: 700px; }
 .btop .ctl { display: flex; gap: 5px; margin-left: auto; }
 .ib { width: 38px; height: 34px; padding: 0; font-size: 17px; }

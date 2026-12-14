@@ -84,7 +84,7 @@
     if (id === 'board') { const n = G.taskPending() + G.achPending(); return n || null; }
     if (id === 'mine') return G.save.mine && G.mineLeft() <= 0 ? '!' : null;
     if (id === 'inn') return G.whackLeft() > 0 ? '敲' : null;
-    if (id === 'arena') { const s = G.save; return s.level >= 8 && s.arena.fights < 5 ? 5 - s.arena.fights : null; }
+    if (id === 'arena') { const s = G.save; return s.level >= 8 && s.arena.fights < G.ARENA_FIGHTS ? G.ARENA_FIGHTS - s.arena.fights : null; }
     return null;
   };
 

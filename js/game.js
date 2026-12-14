@@ -39,7 +39,8 @@
       const m = D.maps[idx];
       cum += (m.inf ? 2400 : m.w.sc) * SV.mapExpPerPop(idx);
     }
-    Object.assign(LVREQ, { 0: 1, 1: 1, 2: 2, 3: 4, 4: 5, 24: 3, 40: 45, 41: 48, 37: 58, 38: 58 });
+    // 防线 / 香树镇以前要 58 级，比第四大陆别的图（最高 48）都高：其它图全通关了这两张还进不去。和金沙桥一样 48 级
+    Object.assign(LVREQ, { 0: 1, 1: 1, 2: 2, 3: 4, 4: 5, 24: 3, 40: 45, 41: 48, 37: 48, 38: 48 });
   })();
   G.mapReq = idx => ({ pre: PRE[idx] || [], lv: LVREQ[idx] || 1 });
   G.campaignOrder = CAMPAIGN;
@@ -132,6 +133,7 @@
     if (l.type === 'bag') return '大宝袋：强化黑宝石 ×1';
     if (l.type === 'exp') return '经验 ×' + l.n;
     if (l.type === 'wolfShard') return (D.wolves[l.id] ? D.wolves[l.id].n : l.id) + ' 狼卡碎片 ×' + l.n;
+    if (l.type === 'wolfExp') return '上场狼经验 +' + l.n;
     if (l.type === 'item') return ({ lollipop: '棒棒糖', straw: '稻草羊', phono: '留声机', bomb: '炸弹' }[l.id]) + (l.lv ? ['·初级', '·中级', '·高级'][l.lv - 1] : '') + ' ×' + l.n;
     return '?';
   };
@@ -220,6 +222,10 @@
         gemsOut.push({ type: 'gem', c, t, n: 1 + (B.rng.next() < 0.3 ? 1 : 0) });
       }
       if (w >= 30) gemsOut.push({ type: 'points', n: Math.floor(w / 10) });
+      // 特殊狼卡：每个宝箱都有几率掉杨六狼碎片，坚持到 70 波以上再掷一次僵尸狼王
+      const own = id => s.wolves.owned[id];
+      for (let k = 0; k < chests; k++) if (!own('yll_B') && B.rng.next() < 0.25) gemsOut.push({ type: 'wolfShard', id: 'yll_B', n: 1 + (B.rng.next() < 0.3 ? 1 : 0) });
+      if (w >= 70 && !own('jslw') && B.rng.next() < 0.6) gemsOut.push({ type: 'wolfShard', id: 'jslw', n: 2 + (w >= 110 ? 2 : 0) });
       if (B.win) gemsOut.push({ type: 'gem', c: 5, t: Math.min(5, 3 + (B.mapIdx > 25 ? 1 : 0)), n: 1 });
       for (const l of gemsOut) G.giveLoot(l);
       out.lootList = gemsOut;
@@ -249,6 +255,9 @@
         // 通关奖励
         const rewards = [];
         const tier = SV.clamp(1 + Math.floor(B.mapIdx / 11), 1, 5);
+        // 狼卡：键是 maps 下标（0 起），要和 camp.js 里狼卡的「获取方式」一致：菲洛克村 / 拉帕斯村 / 拉卡维村 / 赤火地带 / 虎克工厂 / 鲁姆车间
+        const cards = { 5: 'tufeil', 8: 'renzhel', 13: 'hushil', 20: 'jiangshil', 26: 'tanhuangl', 34: 'xuel_B' };
+        const card = cards[B.mapIdx], owned = id => s.wolves.owned[id];
         if (out.firstClear) {
           rewards.push({ type: 'silver', n: 1200 + Math.min(B.mapIdx, 30) * 500 });
           rewards.push({ type: 'points', n: 2 + Math.floor(B.mapIdx / 5) });
@@ -259,13 +268,15 @@
           if (B.mapIdx === 43) { rewards.push({ type: 'item', id: 'phono', lv: 1, n: 1 }); rewards.push({ type: 'item', id: 'straw', lv: 1, n: 1 }); }
           if (B.mapIdx === 44) { for (let l = 1; l <= 3; l++) { rewards.push({ type: 'item', id: 'phono', lv: l, n: 1 }); rewards.push({ type: 'item', id: 'straw', lv: l, n: 1 }); } }
           if (B.mapIdx % 4 === 0) rewards.push({ type: 'item', id: 'lollipop', n: 2 });
-          // 键是 maps 下标（0 起），要和 camp.js 里狼卡的「获取方式」一致：菲洛克村 / 拉帕斯村 / 拉卡维村 / 赤火地带 / 虎克工厂
-          const cards = { 5: 'tufeil', 8: 'renzhel', 13: 'hushil', 20: 'jiangshil', 26: 'tanhuangl', 34: 'xuel_B' };
-          if (cards[B.mapIdx]) rewards.push({ type: 'wolfShard', id: cards[B.mapIdx], n: 8 });
+          if (card) rewards.push({ type: 'wolfShard', id: card, n: 8 });
         } else {
           if (B.rng.next() < 0.35) rewards.push({ type: 'gem', c: B.rng.int(0, 5), t: Math.max(1, tier - 1), n: 1 });
           if (B.rng.next() < 0.25) rewards.push({ type: 'points', n: 1 });
+          // 首通只给 8 片、要 10 片才成卡：以前再通关也不掉，雪狼这些就永远差 2 片。现在没拥有前每次通关再给 2 片
+          if (card && !owned(card)) rewards.push({ type: 'wolfShard', id: card, n: 2 });
         }
+        // 第四大陆（防线要塞）的图：每次通关都有几率掉天使奶妈碎片
+        if (D.maps[B.mapIdx].ch === 4 && !owned('tsnm') && B.rng.next() < 0.35) rewards.push({ type: 'wolfShard', id: 'tsnm', n: 1 + (B.rng.next() < 0.4 ? 1 : 0) });
         for (const l of rewards) G.giveLoot(l);
         out.lootList = rewards;
         G.taskProgress('clear', 1);

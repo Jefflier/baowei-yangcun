@@ -193,6 +193,7 @@
     this.spend(cost);
     if (b.gem) this.takeGem(b.gem);
     this.buildings.push(b);
+    this.airChanged();
     if (kind === 'tower') { this.spentTower += cost; this.stats.towersBuilt++; }
     this.recalcAuras();
     this.emit('build', b);
@@ -215,6 +216,7 @@
     this.buildings.splice(idx, 1);
     this.occ[b.i] = null;
     if (b.block && this.map.type[b.i] === 1) this.refreshField();
+    this.airChanged();
     this.recalcAuras();
     this.emit('sell', b);
     return true;
@@ -248,7 +250,11 @@
     if (toLv <= b.lv) return { ok: false, msg: b.lv >= max ? '已达等级上限' : '' };
     const cost = this.towerCost(b.type, toLv) - this.towerCost(b.type, b.lv);
     if (!this.canAfford(cost)) return { ok: false, msg: '银币不足（需要 ' + SV.fmt(cost) + '）' };
+    const T = D.towers[b.type], tierOf = lv => Math.min(4, Math.floor(lv / T.max * 5 + 1e-9));
+    const up = tierOf(toLv) > tierOf(b.lv);
     this.spend(cost); b.paid += cost; this.spentTower += cost; b.lv = toLv; b.flash = 0.5;
+    // 升级的反馈：塔上冒「↑ Lv.N」，换了外观档位冒「升阶！」
+    if (this.floats.length < 60) this.floats.push({ x: b.x + 0.5, y: b.y - 0.1, text: up ? '升阶！Lv.' + toLv : '↑ Lv.' + toLv, t: 0, ttl: 1.0, crit: up });
     this.emit('upgrade', b);
     return { ok: true, cost };
   };
@@ -288,6 +294,7 @@
       for (const w of this.wolves) if (!w.fly) w.tx = -1;
     }
     this.spend(fee);
+    this.airChanged();
     this.recalcAuras();
     this.emit('move', b);
     return { ok: true };

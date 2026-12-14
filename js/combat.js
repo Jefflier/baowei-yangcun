@@ -86,7 +86,10 @@
 
   /* ---------- 目标选择 ---------- */
   P.wolfPathDist = function (w) {
-    if (w.fly) return Math.hypot(w.gx - w.x, w.gy - w.y) * 1.02;
+    if (w.fly) {
+      const r = w.route, p = r && r.pts[w.ri];
+      return (p ? Math.hypot(p.x - w.x, p.y - w.y) + r.rem[w.ri] : Math.hypot(w.gx - w.x, w.gy - w.y)) * 1.02;
+    }
     const c = (w.y | 0) * this.cols + (w.x | 0);
     const d = this.field.dist[c];
     return isFinite(d) ? d : 999;
@@ -203,7 +206,11 @@
   };
 
   P.wolfVel = function (w) {
-    if (w.fly) { const d = Math.hypot(w.gx - w.x, w.gy - w.y) || 1; const s = this.wolfSpeed(w); return { x: (w.gx - w.x) / d * s, y: (w.gy - w.y) / d * s }; }
+    if (w.fly) {
+      const p = (w.route && w.route.pts[w.ri]) || { x: w.gx, y: w.gy };
+      const d = Math.hypot(p.x - w.x, p.y - w.y) || 1, s = this.wolfSpeed(w);
+      return { x: (p.x - w.x) / d * s, y: (p.y - w.y) / d * s };
+    }
     if (w.tx < 0) return { x: 0, y: 0 };
     const dx = w.tx - w.x, dy = w.ty - w.y, d = Math.hypot(dx, dy) || 1, s = this.wolfSpeed(w);
     return { x: dx / d * s, y: dy / d * s };
@@ -371,7 +378,16 @@
   P.stun = function (w, dur) { w.stunT = Math.max(w.stunT, dur); this.cancelCasts(w); };
   P.cancelCasts = function (w) { w.casting = 0; };
   P.pushBack = function (w, d) {
-    if (w.fly) { w.x -= (w.gx - w.x) / (Math.hypot(w.gx - w.x, w.gy - w.y) || 1) * d * 0.5; return; }
+    if (w.fly) {
+      // 飞狼沿着来路往回退（不越过上一个拐点）
+      const p = w.route && w.route.pts[w.ri - 1];
+      if (!p) { w.x -= (w.gx - w.x) / (Math.hypot(w.gx - w.x, w.gy - w.y) || 1) * d * 0.5; return; }
+      const dx = p.x - w.x, dy = p.y - w.y, dd = Math.hypot(dx, dy);
+      if (dd < 1e-3) return;
+      const m = Math.min(d * 0.5, dd);
+      w.x += dx / dd * m; w.y += dy / dd * m;
+      return;
+    }
     const dx = w.lastx - w.x, dy = w.lasty - w.y, dd = Math.hypot(dx, dy);
     if (dd < 1e-3) return;
     const m = Math.min(d, dd);
@@ -431,6 +447,7 @@
     let bg = -1, bd = Infinity;
     for (const g of this.map.goals) { const gx = (g % this.cols) + 0.5, gy = ((g / this.cols) | 0) + 0.5; const d = Math.hypot(gx - w.x, gy - w.y); if (d < bd) { bd = d; bg = g; } }
     w.gx = (bg % this.cols) + 0.5; w.gy = ((bg / this.cols) | 0) + 0.5;
+    if (w.fly) this.planFlight(w);
     this.initSkills(w);
     this.wolves.push(w);
     if (w.boss && this.fx.length < 180) this.fx.push({ type: 'boss', x: w.x, y: w.y, t: 0, ttl: 1.2 });   // 出场警告圈（原作 effectBoss）
@@ -513,16 +530,63 @@
     }
   };
 
+  /* 飞狼的路线：按原作的空中层规划（SV.airRoutes，js/core.js），在最好的几条里随机挑一条。
+     布阵一变就作废缓存，新出来的飞狼按新布阵挑路；已经在飞的只有前路被挡住时才改道 */
+  P.airPlanNow = function () {
+    if (!this._air) this._air = SV.airPlan(this.map, this.occ);
+    return this._air;
+  };
+  P.airRoutesFrom = function (c) {
+    const plan = this.airPlanNow();
+    let list = plan.cache.get(c);
+    if (!list) { list = SV.airRoutes(this.map, plan, this.occ, c, this.rng); plan.cache.set(c, list); }
+    return list;
+  };
+  P.planFlight = function (w) {
+    const list = this.airRoutesFrom(SV.clamp(w.y | 0, 0, this.rows - 1) * this.cols + SV.clamp(w.x | 0, 0, this.cols - 1));
+    w.route = list.length ? list[Math.floor(this.rng.next() * Math.min(3, list.length))] : null;   // 飞不到村口（不该发生）就退回直线
+    w.ri = 1;
+  };
+  P.airChanged = function () {
+    if (!this._air) return;
+    this._air = null;
+    const blocked = SV.airBlocked(this.map, this.occ);
+    for (const w of this.wolves) {
+      if (!w.fly || !w.alive || !w.route) continue;
+      const from = w.route.pts[Math.max(0, w.ri - 1)].ci;
+      if (w.route.cells.slice(from).some(c => c >= 0 && blocked[c])) w.route = undefined;   // 前路被高塔挡住：下一帧从这里重新规划
+    }
+  };
+
   P.moveWolf = function (w, dt) {
     let move = this.wolfSpeed(w) * dt;
     w.walk += move * 6;
     if (w.fly) {
-      const dx = w.gx - w.x, dy = w.gy - w.y, d = Math.hypot(dx, dy);
-      if (d <= move + 0.05) { w.x = w.gx; w.y = w.gy; this.leakWolf(w); return; }
-        w.x += dx / d * move; w.y += dy / d * move;
-        if (Math.abs(dx) > 0.05) w.dir = dx > 0 ? 1 : -1;
-        // 原作狼模型有 d/l/u/r 四个朝向，这里记下当前朝向（供原版图集使用）
-        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) w.wdir = Math.abs(dy) > Math.abs(dx) * 1.2 ? (dy > 0 ? 'd' : 'u') : (dx > 0 ? 'r' : 'l');
+      if (w.route === undefined) this.planFlight(w);
+      const r = w.route;
+      while (move > 1e-6) {
+        const p = r ? r.pts[w.ri] : { x: w.gx, y: w.gy };
+        if (!p) { this.leakWolf(w); return; }
+        const dx = p.x - w.x, dy = p.y - w.y, d = Math.hypot(dx, dy);
+        if (d <= move + 1e-6) {
+          w.x = p.x; w.y = p.y; move -= d;
+          if (!r) { this.leakWolf(w); return; }
+          w.ri++;
+          const nx = r.pts[w.ri];
+          if (!nx) { this.leakWolf(w); return; }
+          if (nx.tp) {                                     // 传送阵：瞬移到出口
+            this.fx.push({ type: 'tele', x: w.x, y: w.y, t: 0, ttl: 0.4 });
+            w.x = nx.x; w.y = nx.y; w.ri++;
+            this.fx.push({ type: 'tele', x: w.x, y: w.y, t: 0, ttl: 0.4 });
+            if (!r.pts[w.ri]) { this.leakWolf(w); return; }
+          }
+        } else {
+          w.x += dx / d * move; w.y += dy / d * move; move = 0;
+          if (Math.abs(dx) > 0.05) w.dir = dx > 0 ? 1 : -1;
+          // 原作狼模型有 d/l/u/r 四个朝向，这里记下当前朝向（供原版图集使用）
+          if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) w.wdir = Math.abs(dy) > Math.abs(dx) * 1.2 ? (dy > 0 ? 'd' : 'u') : (dx > 0 ? 'r' : 'l');
+        }
+      }
       return;
     }
     let guard = 0;

@@ -18,11 +18,25 @@
     { id: 'xuel_B', base: 230, spdK: 1.2, nat: { sprint: 1 }, desc: '雪狼：0 氪最强狼卡之一。', get: '通关生命森林之前的隐藏奖励' },
     { id: 'yangpil_A', base: 240, spdK: 1.05, nat: { armor: 2 }, desc: '羊皮狼：披着羊皮的重装肉盾。', get: '商店 90 积分' },
     { id: 'daomu6', base: 250, spdK: 0.95, nat: {}, fly: true, desc: '天空萝莉：空狼中的萝莉，容易偷家。', get: '竞技场翻牌' },
-    { id: 'liyuqil', base: 130, spdK: 0.9, nat: {}, fly: true, desc: '鲤鱼旗狼：可爱的飞行狼。', get: '竞技场翻牌' }
+    { id: 'liyuqil', base: 130, spdK: 0.9, nat: {}, fly: true, desc: '鲤鱼旗狼：可爱的飞行狼。', get: '竞技场翻牌' },
+    // 全图通关之后的盼头：这几张卡从噩梦、第四大陆、竞技场、成就和商店里拿
+    { id: 'yll_B', base: 220, spdK: 1.15, nat: { sprint: 1, armor: 1 }, desc: '杨六狼：羊村的老对手，跑得快、皮又厚。', get: '噩梦模式宝箱（每个宝箱都有几率掉碎片）' },
+    { id: 'amstl_B', base: 230, spdK: 1.0, nat: { blink: 1, revive: 1 }, fly: true, desc: '阿姆斯特狼：会闪烁、倒下还能爬起来的飞行狼。', get: '商店 180 积分（限购一个）' },
+    { id: 'tsnm', base: 260, spdK: 0.9, nat: { heal: 1 }, fly: true, desc: '天使奶妈：空中群疗，狼队的保命符。', get: '第四大陆的地图每次通关都有几率掉碎片' },
+    { id: 'daomu4', base: 270, spdK: 1.05, nat: { divide: 1 }, desc: '忍者红太狼：分身满天飞，免疫闪电。', get: '竞技场翻牌 / 竞技场每 3 连胜', immune: { light: 1 } },
+    { id: 'daomu7', base: 290, spdK: 1.0, nat: { shield: 1 }, fly: true, desc: '冒牌丘比特：顶着护盾俯冲的空中狼王。', get: '成就「全图制霸」：通关全部地图' },
+    { id: 'jslw', base: 340, spdK: 0.8, nat: { revive: 1, blink: 1 }, desc: '僵尸狼王：死了还会再爬起来的狼王。', get: '噩梦模式坚持到第 70 波以上的宝箱' }
   ];
   const CARD = {}; SV.CARDS.forEach(c => CARD[c.id] = c);
   SV.CARD = CARD;
   G.SHARDS_NEED = 10;
+  G.TEAM_MAX = 7;            // 上场狼数：原作是 7 只（以前只给 3 只）
+  G.ARENA_FIGHTS = 10;       // 每天竞技场次数（以前 5 次）
+  // 还没拥有的狼卡里随机挑一张（商店的狼卡碎片包用；全有了返回 null）
+  G.randomMissingCard = function (rng) {
+    const miss = SV.CARDS.filter(c => c.id !== 'al_B' && !G.wolfOwned(c.id)).map(c => c.id);
+    return miss.length ? (rng || SV.rand).pick(miss) : null;
+  };
 
   /* ---------- 技能 ---------- */
   SV.WSKILLS = {
@@ -77,7 +91,10 @@
     for (const id in w.shards) if (w.shards[id] >= G.SHARDS_NEED && !w.owned[id] && CARD[id]) { w.owned[id] = { lv: 1, exp: 0, sk: [] }; w.shards[id] -= G.SHARDS_NEED; G.emit('wolfUnlocked', id); }
   };
   const _give = G.giveLoot;
-  G.giveLoot = function (l, q) { _give(l, q); if (l.type === 'wolfShard') G.tryUnlockWolves(); };
+  G.giveLoot = function (l, q) {
+    if (l.type === 'wolfExp') { G.save.wolves.team.forEach(id => G.addWolfExp(id, l.n)); return; }   // 狼粮：上场的狼每只都加
+    _give(l, q); if (l.type === 'wolfShard') G.tryUnlockWolves();
+  };
   G.learnSkill = function (id, slot, skill, lv) {
     const rec = G.wolfOwned(id); if (!rec) return false;
     const cur = rec.sk[slot];
@@ -236,7 +253,7 @@
     pool.push({ type: 'gem', c: rng.int(0, 5), t: Math.min(4, 1 + Math.floor(s.level / 25)), n: 1 + (rng.chance(0.3) ? 1 : 0) });
     pool.push({ type: 'points', n: 1 + rng.int(0, 2) });
     pool.push({ type: 'item', id: 'lollipop', n: 1 });
-    pool.push({ type: 'wolfShard', id: rng.pick(['daomu6', 'liyuqil', 'daomu3', 'tufeil']), n: rng.int(1, 3) });
+    pool.push({ type: 'wolfShard', id: rng.pick(['daomu6', 'liyuqil', 'daomu3', 'tufeil', 'daomu4']), n: rng.int(1, 3) });
     pool.push({ type: 'gem', c: rng.int(0, 5), t: 1, n: 3 });
     out.cards = [rng.pick(pool), rng.pick(pool), rng.pick(pool)];
     out.pick = rng.int(0, 2);

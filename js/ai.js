@@ -19,16 +19,18 @@
     return list;
   };
 
-  /* 飞行狼的直线航线采样点（格坐标） */
+  /* 飞行狼航线的采样点（格坐标）：沿每个出狼口最可能的那条空中路线（SV.airRoutes）每半格取一点 */
   AI.airPoints = function (B) {
     const pts = [];
     for (const s of B.map.spawns) {
-      const sx = (s % B.cols) + 0.5, sy = ((s / B.cols) | 0) + 0.5;
-      let bg = -1, bd = Infinity;
-      for (const g of B.map.goals) { const gx = (g % B.cols) + 0.5, gy = ((g / B.cols) | 0) + 0.5, d = Math.hypot(gx - sx, gy - sy); if (d < bd) { bd = d; bg = g; } }
-      if (bg < 0) continue;
-      const gx = (bg % B.cols) + 0.5, gy = ((bg / B.cols) | 0) + 0.5, n = Math.max(2, Math.ceil(bd * 2));
-      for (let k = 0; k <= n; k++) pts.push([sx + (gx - sx) * k / n, sy + (gy - sy) * k / n]);
+      const r = B.airRoutesFrom(s)[0];
+      if (!r) continue;
+      for (let k = 1; k < r.pts.length; k++) {
+        const a = r.pts[k - 1], b = r.pts[k];
+        if (b.tp) continue;                     // 传送阵瞬移那一下不在空中
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2));
+        for (let j = k === 1 ? 0 : 1; j <= n; j++) pts.push([a.x + (b.x - a.x) * j / n, a.y + (b.y - a.y) * j / n]);
+      }
     }
     return pts;
   };

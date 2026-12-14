@@ -15,7 +15,9 @@
       UI.start();
       UI.Battle.frameHook = UI.hooks.battleFrame;
       setProg(80, tips[2]);
-      G.on('achieved', a => UI.toast('🏆 成就达成：' + a.name, 'good'));
+      // 点一下提示直接打开布告栏的成就页（战斗里不打断，只提示）
+      G.on('achieved', a => UI.toast('🏆 成就达成：' + a.name + (UI.screen === 'battle' ? '' : '（点我领取）'), 'good',
+        UI.screen === 'battle' ? null : () => { UI.closeAllModals(); UI.Panels.tasks('ach'); }));
       G.on('levelup', L => UI.toast('🎊 村长升级！Lv.' + L, 'good'));
       G.on('wolfUnlocked', id => UI.toast('🐺 解锁新狼卡：' + SV.wolfDef(id).n, 'good'));
       UI.Menu.toTitle();
